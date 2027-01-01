@@ -131,7 +131,7 @@ void fm_render(FmEngine *e, float *out, int n) {
       for (int i = 0; i < 8; i++) e->rb[i][e->rw] = q[i] - sum * .25f + (i & 1 ? -in : in) * .35f + 1e-18f;
       e->rw = (e->rw + 1) & 8191;
       float l = L[s] + cl + dl + (q[0] - q[3] + q[4] - q[7]) * .8f, r = R[s] + cr + dr + (q[1] - q[2] + q[5] - q[6]) * .8f;
-      out[2*s] = th(l * e->master); out[2*s+1] = th(r * e->master);
+      l *= e->master; r *= e->master; out[2*s] = e->clean ? l : th(l); out[2*s+1] = e->clean ? r : th(r);
     }
     out += 2 * m; n -= m;
   }

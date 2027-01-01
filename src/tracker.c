@@ -16,7 +16,7 @@
 #include <dirent.h>
 #include <strings.h>
 #include <sys/stat.h>
-#define VERSION "0.1.0-beta"
+#define VERSION "0.2.0-beta"
 #define NT FM_TRACKS
 #define E_ 0xFF
 #define OFF 0xFE
@@ -102,7 +102,7 @@ static const char *JH[NP][2] = {
  {"Speed of LFO 2",""},{"Depth of LFO 2","00 = off"},{"What LFO 2 moves","Pitch, FM amount, cutoff or pan"},
  {"Volume of this instrument",""},{"Left / right position, 80 = centre",""},{"Amount sent to the chorus","Widens pads and e-pianos"},{"Amount sent to the delay","Set the time on the PROJECT screen"},{"Amount sent to the reverb","Set the length on the PROJECT screen"}};
 static const char *HELP[] = {"SAME ON EVERY SCREEN","R1 + B       Copy      (press again: whole phrase, chain...)","R1 + X       Clear     (press again: whole phrase, chain...)","             Keep holding and use the PAD to grow the area","R1 + A       Paste","R1 + Y       Undo","",
- "R1 + L/R     Change screen        R1 + U/D   Volume","A            Insert               A + PAD    Change value","A + B        Delete one value     X          Open / note OFF","B + L/R      Next track / inst.   SELECT     Rename inst.","B + X        Duplicate phrase or chain to a new number","START        Play / stop          R1 + START Play the song","Y            Mute track           MENU       Save/songs/exit"};
+ "R1 + L/R     Change screen        R1 + U/D   Volume","A            Insert               A + PAD    Change value","A + B        Delete one value     X          Open / note OFF","B + L/R      Next track / inst.   SELECT     Rename inst.","B + X        Duplicate phrase or chain to a new number","START        Play / stop          R1 + START Play the song","Y            Mute track           MENU       Save/songs/wav"};
 /* ---------- song ---------- */
 typedef struct { uint8_t note, vel, inst, fx[2], fv[2]; } Step;
 enum { G_BPM, G_SWING, G_MASTER, G_DTIME, G_DFB, G_REV, G_KDELAY, G_KRATE, G_BUF, NG };
@@ -160,9 +160,10 @@ static int rowlen(int r) { int m = 0; for (int i = 0; i < NT; i++) { int n = cle
 static void locate(Trk *t) { if (mode != M_PHRASE) t->ph = S.chain[t->chain][t->crow][0]; if (t->ph == E_) t->on = 0; }
 static void advance(Trk *t) { if (++t->row < 16) return; t->row = 0; if (mode == M_PHRASE) return; if (++t->crow > 15 || S.chain[t->chain][t->crow][0] == E_) t->crow = 0; locate(t); }
 /* song mode: all tracks change row together. A row lasts as long as its longest chain, shorter chains repeat, empty cells rest */
-static int gs, gp, gr;
+static int gs, gp, gr, once, ended, steps; /* once: stop at the end instead of looping (export) */
 static void songstep(void) {
-  if (++gs > 15) { gs = 0; if (++gp >= rowlen(gr)) { gp = 0; if (gr + 1 < 64 && rowlen(gr + 1)) gr++; else while (gr > 0 && rowlen(gr - 1)) gr--; } }
+  if (ended) return; steps++;
+  if (++gs > 15) { gs = 0; if (++gp >= rowlen(gr)) { gp = 0; if (gr + 1 < 64 && rowlen(gr + 1)) gr++; else if (once) { ended = 1; for (int i = 0; i < NT; i++) { if (T[i].on) fm_note_off(&E, i); T[i].on = 0; } return; } else while (gr > 0 && rowlen(gr - 1)) gr--; } }
   for (int i = 0; i < NT; i++) { Trk *t = &T[i]; int c = S.song[gr][i], n = clen(c), was = t->on; t->srow = gr; t->row = gs; t->on = n > 0; if (n) { t->chain = c; t->crow = gp % n; t->ph = S.chain[c][t->crow][0]; } else if (was) fm_note_off(&E, i); }
 }
 static void trig(int tn) { Trk *t = &T[tn]; if (!muted[tn]) fm_note_on(&E, tn, &t->p, t->note, t->vel); }
@@ -185,17 +186,20 @@ static void docmd(Cmd *c) {
   if (c->op == C_NOTE) { FmPatch p; mkpatch(&p, c->d); fm_note_on(&E, c->a, &p, c->b, c->c / 255.f); }
   else if (c->op == C_OFF) fm_note_off(&E, c->a);
   else if (c->op == C_STOP) { mode = M_STOP; for (int i = 0; i < NT; i++) { T[i].on = 0; fm_note_off(&E, i); } }
-  else { mode = c->a; tick = 0; left = 0; gs = -1; gp = 0; gr = CLAMP(c->c, 0, 63); for (int i = 0; i < NT; i++) { Trk *t = &T[i]; fm_note_off(&E, i); int in = t->inst; memset(t, 0, sizeof *t); t->inst = in; t->row = -1; t->on = mode != M_SONG && i == c->b;
+  else { mode = c->a; tick = 0; left = 0; ended = steps = 0; gs = -1; gp = 0; gr = CLAMP(c->c, 0, 63); for (int i = 0; i < NT; i++) { Trk *t = &T[i]; fm_note_off(&E, i); int in = t->inst; memset(t, 0, sizeof *t); t->inst = in; t->row = -1; t->on = mode != M_SONG && i == c->b;
     if (!t->on) continue; t->chain = c->c; t->crow = mode == M_CHAIN ? c->d : 0; t->ph = c->c; locate(t); } }
 }
-static void audio(int16_t *o, int n) {
-  static float f[2 * 4096]; int at = 0;
+static void mixdown(float *f, int n) { /* sequencer + engine */
   E.master = S.g[G_MASTER] * .0106f; E.delayFb = S.g[G_DFB] * .01f; E.revDecay = S.g[G_REV] * .1f; E.delayTime = S.g[G_DTIME] * 15.f / S.g[G_BPM]; if (E.delayTime > 1.9f) E.delayTime = 1.9f;
-  while (rt != rh) { __sync_synchronize(); docmd(&ring[rt & 63]); rt++; }
-  while (at < n) { int m = n - at;
+  for (int at = 0; at < n;) { int m = n - at;
     if (mode) { if (left < 1) { dotick(); float sw = S.g[G_SWING] * .01f; left += fm_sr * 2.5f / S.g[G_BPM] * (tick / 6 & 1 ? 1 - sw : 1 + sw); tick++; } if (m > left) m = (int)left; left -= m; }
     fm_render(&E, f + 2 * at, m); at += m; }
-  static float vg = 1; float vt = (100 - S.g[15]) * .01f; vt *= vt;
+}
+static volatile int xreq, xack; /* export: the editor borrows the engine, the audio thread plays silence */
+static void audio(int16_t *o, int n) {
+  static float f[2 * 4096]; static float vg = 1; if (xreq) { xack = 1; memset(o, 0, n * 4); return; }
+  while (rt != rh) { __sync_synchronize(); docmd(&ring[rt & 63]); rt++; }
+  mixdown(f, n); float vt = (100 - S.g[15]) * .01f; vt *= vt;
   for (int i = 0; i < n; i++) { vg += .002f * (vt - vg); o[2*i] = (int16_t)(f[2*i] * vg * 32000); o[2*i+1] = (int16_t)(f[2*i+1] * vg * 32000); if (!(i & 1)) { scope[scw % 640] = (f[2*i] + f[2*i+1]) * .5f; scw = (scw + 1) % 640; } }
 }
 /* ---------- drawing ---------- */
@@ -350,7 +354,7 @@ static void clone(void) {
 }
 /* ---------- song files: songs/NAME.kok ---------- */
 #define NLEN 12
-static char cur[NLEN + 1] = "DEMO", FN[200][NLEN + 1], nbuf[NLEN + 1]; static Song saved; static int files, fsel, fn, naming, npos, ask, delAt = -1; static uint32_t delT;
+static char cur[NLEN + 1] = "DEMO", FN[200][NLEN + 1], nbuf[NLEN + 1]; static Song saved; static int expo, files, fsel, fn, naming, npos, ask, delAt = -1; static uint32_t delT;
 static char *fpath(const char *n) { static char b[2][48]; static int k; k ^= 1; snprintf(b[k], 48, "songs/%.12s.kok", n); return b[k]; }
 static int modified(void) { saved.g[15] = S.g[15]; return memcmp(&saved, &S, sizeof S) != 0; }
 static int fcmp(const void *a, const void *b) { return strcmp(a, b); }
@@ -409,6 +413,7 @@ static void files_press(int b, int rep) {
   if (b == B_X && sh) { if (!strcmp(FN[fsel], cur)) { say("THIS SONG IS OPEN"); return; } uint32_t t = plat_ms(); if (delAt == fsel && t - delT < 2000) { int e = unlink(fpath(FN[fsel])); sync(); delAt = -1; scan(); say(e ? "DELETE FAILED" : "DELETED"); } else { delAt = fsel; delT = t; say("PRESS AGAIN TO DELETE"); } }
 }
 static void quit_save(void) { if (save_song()) popup = 0; else plat_quit = 2; }
+static void export_press(int b);
 /* output volume, kept as attenuation in g[15] so that older song files mean "full" */
 static void volume(int d) { S.g[15] = CLAMP(S.g[15] - d * 5, 0, 100); char m[24]; snprintf(m, 24, "VOLUME %d", 100 - S.g[15]); say(m); dirty = 1; }
 static void open_cell(void) { /* X on SONG / CHAIN: go inside, creating what is missing */
@@ -421,8 +426,8 @@ static void press(int b, int rep) {
   int sh = H(B_L1) | H(B_R1); dirty = 1;
   if (!rep && !hop && !(b >= B_UP && H(B_A))) checkpoint();
   if (help) { if (!rep) help = 0; return; } if (b == B_L2 || b == B_R2) { if (!popup) help = 1; return; }
-  if (iname) { iname_press(b, rep); return; } if (files) { files_press(b, rep); return; }
-  if (popup) { if (rep) return; if (b == B_A) { save_song(); popup = 0; } else if (b == B_Y) { popup = 0; files = 1; naming = ask = 0; msgAt = 0; scan(); fselect(cur); } else if (b == B_START) quit_save(); else if (b == B_X) plat_quit = 2; else if (b == B_B || b == B_MENU) popup = 0; return; }
+  if (expo) { if (!rep) export_press(b); return; } if (iname) { iname_press(b, rep); return; } if (files) { files_press(b, rep); return; }
+  if (popup) { if (rep) return; if (b == B_A) { save_song(); popup = 0; } else if (b == B_SEL) { popup = 0; expo = 1; } else if (b == B_Y) { popup = 0; files = 1; naming = ask = 0; msgAt = 0; scan(); fselect(cur); } else if (b == B_START) quit_save(); else if (b == B_X) plat_quit = 2; else if (b == B_B || b == B_MENU) popup = 0; return; }
   int dx = (b == B_RIGHT) - (b == B_LEFT), dy = (b == B_DOWN) - (b == B_UP);
   if (dx || dy) {
     if (hop) grow(dx, dy); else if (sh) { if (dy) volume(-dy); else if (!rep) go(dx); } else if (H(B_A)) nudge(dx ? dx : -dy, dy != 0); else if (H(B_B)) jump(dx, dy);
@@ -525,6 +530,7 @@ static void draw_files(void) {
   text(6, 426, DIM, naming ? "A:OK  B:CANCEL  X:BLANK" : "SELECT:RENAME  R+X:DELETE"); if (!naming) text(6, 450, DIM, "B:BACK");
   if (ask) { box(110, 150, 420, 180, CURC); box(113, 153, 414, 174, BG); textf(140, 166, HOT, "%s NOT SAVED", cur); text(140, 206, TXT, "A   SAVE FIRST"); text(140, 242, HOT, "X   DISCARD CHANGES"); text(140, 278, MIDC, "B   BACK"); }
 }
+static void draw_export(void);
 static int mapbtn0(int r);
 static void draw(void) {
   char b[48]; box(0, 0, SCR_W, SCR_H, BG);
@@ -560,7 +566,9 @@ static void draw(void) {
     if (b[0]) text(632 - (int)strlen(b) * 16, 457, PLAYC, b); else if (lastraw >= 0 && mapbtn0(lastraw) < 0) textf(504, 457, HOT, "KEY %X", lastraw); else text(516, 457, DIM, "L2:HELP"); }
   if (help) { box(8, 8, 624, 464, CURC); box(11, 11, 618, 458, BG); for (int i = 0; i < (int)(sizeof HELP / sizeof *HELP); i++) jtext(20, 20 + i * 29, i == 0 ? CURC : i < 6 ? FXC : TXT, HELP[i]); }
   if (files) draw_files();
-  if (popup) { int m = modified(); box(110, 120, 420, 236, CURC); box(113, 123, 414, 230, BG); text(140, 136, TXT, "A      SAVE"); text(140, 178, TXT, "START  SAVE + EXIT"); text(140, 220, FXC, "Y      SONGS"); text(140, 262, m ? HOT : TXT, m ? "X      EXIT, NO SAVE" : "X      EXIT"); text(140, 304, MIDC, "B      BACK"); }
+  if (popup) { int m = modified(); static const char *K[] = {"A", "START", "Y", "SELECT", "X", "B"}, *V[] = {"SAVE", "SAVE + EXIT", "SONGS", "EXPORT WAV", "EXIT", "BACK"}; box(110, 110, 420, 266, CURC); box(113, 113, 414, 260, BG);
+    for (int i = 0; i < 6; i++) { uint32_t c = i == 4 && m ? HOT : i == 2 || i == 3 ? FXC : i == 5 ? MIDC : TXT; text(140, 124 + i * 41, c, K[i]); text(256, 124 + i * 41, c, i == 4 && m ? "EXIT, NO SAVE" : V[i]); } }
+  if (expo) draw_export();
 }
 /* ---------- buttons: check once, teach if the numbering is different ---------- */
 static int getbtn(int ms) { uint32_t t = plat_ms(); int r, d; while (!plat_quit && plat_ms() - t < (uint32_t)ms) { while (plat_event(&r, &d)) if (d) return r; usleep(5000); } return -1; }
@@ -583,6 +591,48 @@ static void boot_song(void) { /* last song, else the first one, else a song from
 }
 static int lastraw;
 static int mapbtn(int r) { lastraw = r; dirty = 1; return mapbtn0(r); }
+/* ---------- WAV export: wav/NAME_01.wav, or one file per track ---------- */
+static char xres[3][40]; static int xfrom, xsteps;
+static void export_range(void) { /* the block of song rows around the cursor, played once */
+  xfrom = cr[SONG]; xsteps = 0; while (xfrom > 0 && rowlen(xfrom - 1) && rowlen(xfrom)) xfrom--; for (int q = xfrom; q < 64 && rowlen(q); q++) xsteps += rowlen(q) * 16;
+}
+static void draw_export(void) {
+  box(80, 110, 480, 250, CURC); box(83, 113, 474, 244, BG); text(110, 124, CURC, "EXPORT WAV");
+  if (expo == 2) { for (int i = 0; i < 3; i++) text(110, 170 + i * 36, i ? TXT : PLAYC, xres[i]); text(110, 316, MIDC, "B   BACK"); return; }
+  export_range(); if (!xsteps) { text(110, 180, HOT, "NO SONG AT THE CURSOR"); text(110, 316, MIDC, "B   BACK"); return; }
+  int s = (int)(xsteps * 15.f / S.g[G_BPM]); textf(110, 160, MIDC, "ROW %02X - END  %d:%02d", xfrom, s / 60, s % 60); text(110, 210, TXT, "A   STEREO MIX"); text(110, 250, TXT, "Y   ONE FILE PER TRACK"); text(110, 316, MIDC, "B   BACK");
+}
+static void put32(uint8_t *b, uint32_t v) { for (int i = 0; i < 4; i++) b[i] = v >> (8 * i); }
+static void wavhead(FILE *f, uint32_t frames) { /* 24 bit stereo */
+  uint8_t h[44]; memcpy(h, "RIFF....WAVEfmt ", 16); uint32_t d = frames * 6, sr = (uint32_t)fm_sr; put32(h + 4, 36 + d); put32(h + 16, 16); put32(h + 20, 1 | 2 << 16); put32(h + 24, sr); put32(h + 28, sr * 6); put32(h + 32, 6 | 24 << 16); memcpy(h + 36, "data", 4); put32(h + 40, d); fwrite(h, 1, 44, f);
+}
+static int xpoll(int part, int parts, float done, const char *name) { /* progress screen, 1 = cancelled */
+  static uint32_t at; int q, d, stop = plat_quit != 0; while (plat_event(&q, &d)) { int b = mapbtn(q); if (b < 0 || b >= B_COUNT) continue; if (d) { held |= 1 << b; if (b == B_B || b == B_MENU) stop = 1; } else held &= ~(1 << b); }
+  uint32_t t = plat_ms(); if (t - at < 60) return stop; at = t; float pr = (part + CLAMP(done, 0.f, 1.f)) / parts, a = t * .0073f;
+  box(0, 0, SCR_W, SCR_H, BG); doll(320 + (int)(sinf(a) * 14), 110 - (int)(fabsf(sinf(a)) * 16), 5); textf(140, 292, CURC, "EXPORTING %3d%%", (int)(pr * 100)); box(140, 326, 360, 14, BAND); box(140, 326, (int)(360 * pr), 14, CURC); text(140, 352, MIDC, name); text(140, 420, DIM, "B:CANCEL"); plat_present(); return stop;
+}
+static int export_file(const char *path, int trk1, int part, int parts) { /* trk1: -1 = mix, else a single track. 0 ok, 1 cancelled, 2 write error */
+  static float f[2 * 1024]; static uint8_t o[6 * 1024]; FILE *w = fopen(path, "wb"); if (!w) return 2; setvbuf(w, 0, _IOFBF, 1 << 16); wavhead(w, 0);
+  float sr = fm_sr; int keep[NT]; for (int i = 0; i < NT; i++) { keep[i] = muted[i]; if (trk1 >= 0) muted[i] = i != trk1; }
+  fm_init(&E); fm_sr = sr; E.clean = trk1 >= 0; Cmd c = {C_PLAY, M_SONG, 0, xfrom, 0}; docmd(&c); once = 1; uint32_t n = 0; int quiet = 0, tail = 0, err = 0;
+  while (!err) { mixdown(f, 1024); float pk = 0;
+    for (int i = 0; i < 2048; i++) { float v = f[i]; if (v > 1) v = 1; if (v < -1) v = -1; pk = MAX(pk, fabsf(v)); int q = (int)(v * 8388607.f); o[3*i] = q; o[3*i+1] = q >> 8; o[3*i+2] = q >> 16; }
+    if (fwrite(o, 6, 1024, w) != 1024) err = 2; n += 1024; if (ended) { tail += 1024; quiet = pk < 1e-4f ? quiet + 1024 : 0; if (quiet > sr * .25f || tail > sr * 15) break; }
+    if (xpoll(part, parts, (float)steps / (xsteps + 24), strrchr(path, '/') + 1)) err = err ? err : 1; }
+  once = ended = 0; mode = M_STOP; E.clean = 0; for (int i = 0; i < NT; i++) muted[i] = keep[i]; if (!err) { if (fseek(w, 0, SEEK_SET)) err = 2; wavhead(w, n); } if (fflush(w) || ferror(w)) err = err ? err : 2; if (fclose(w)) err = err ? err : 2; if (err) unlink(path); return err;
+}
+static int xgo; /* the export reads the buttons itself, so it is started by the main loop, not from inside a key press */
+static void export_press(int b) { if (b == B_B || b == B_MENU) expo = 0; else if (expo == 1 && (b == B_A || b == B_Y)) { export_range(); if (xsteps) xgo = b + 1; } }
+static void export_run(int b) {
+  stop_wait(); xack = 0; xreq = 1; for (int i = 0; i < 60 && !xack; i++) usleep(5000); mkdir("wav", 0755);
+  char p0[64], p1[72]; struct stat st; int k = 1, err = 0, made = 0, use[NT] = {0}, parts = 0; /* first free number, for the mix and the tracks alike */
+  for (; k < 100; k++) { int hit = 0; snprintf(p0, 64, "wav/%s_%02d", cur, k); for (int i = 0; i <= NT; i++) { if (i) snprintf(p1, 72, "%s_T%d.wav", p0, i); else snprintf(p1, 72, "%s.wav", p0); hit |= !stat(p1, &st); } if (!hit) break; }
+  if (b == B_A) { snprintf(p1, 72, "%s.wav", p0); err = export_file(p1, -1, 0, 1); made = !err; }
+  else { for (int i = 0; i < NT; i++) { for (int q = xfrom; q < 64 && rowlen(q); q++) use[i] |= clen(S.song[q][i]) > 0; parts += use[i]; } for (int i = 0; i < NT && !err; i++) if (use[i]) { snprintf(p1, 72, "%s_T%d.wav", p0, i + 1); err = export_file(p1, i, made, parts); made += !err; }
+    if (err) for (int i = 0; i < NT; i++) { snprintf(p1, 72, "%s_T%d.wav", p0, i + 1); unlink(p1); } }
+  float sr = fm_sr; fm_init(&E); fm_sr = sr; sync(); __sync_synchronize(); xreq = 0; dirty = 1; expo = 2; xres[1][0] = xres[2][0] = 0;
+  if (err) { snprintf(xres[0], 40, "%s", err == 1 ? "CANCELLED" : "WRITE ERROR"); if (err == 2) snprintf(xres[1], 40, "IS THE SD CARD FULL?"); } else { snprintf(xres[0], 40, "DONE: %d FILE%s", made, made > 1 ? "S" : ""); snprintf(xres[1], 40, "Kokeshi/wav/"); if (b == B_A) snprintf(xres[2], 40, "%.20s.wav", p0 + 4); else snprintf(xres[2], 40, "%.20s_T1..T8", p0 + 4); }
+}
 int main(int argc, char **argv) {
   tabinit(); { static const FmPatch I = {.alg=7,.ratio={1,1,1,1},.env2={0,.3f,.5f,.1f},.env34={0,.3f,.5f,.1f},.amp={.003f,.3f,.8f,.1f},.flt={0,.3f,0,.1f},.cutoff=20000,.vol=.45f};
     for (int i = 0; i < NP; i++) initp[i] = f2b(i, PR[i].ty == ENU ? (float)*(const int *)((const char *)&I + PR[i].off) : *(const float *)((const char *)&I + PR[i].off)); }
@@ -597,6 +647,7 @@ int main(int argc, char **argv) {
   uint32_t rept = 0, next = 0, anim = 0; int repb = -1;
   while (!plat_quit) { int r, d; uint32_t t = plat_ms();
     while (plat_event(&r, &d)) { int b = mapbtn(r); if (b < 0) continue; if (b >= B_COUNT) { static uint32_t at; static int src; /* js0 and event may both report it */ int ev = r >= 0x1000; if (d && !(src && ev != src - 1 && t - at < 2000)) { src = ev + 1; at = t; volume(b == B_VUP ? 1 : -1); } continue; } if (d) { press(b, 0); held |= 1 << b; if (b >= B_UP) { repb = b; rept = t + S.g[G_KDELAY]; } } else { held &= ~(1 << b); release(b); if (b == repb) repb = -1; } }
+    if (xgo) { int b = xgo - 1; xgo = 0; repb = -1; export_run(b); }
     if (repb >= 0 && (int32_t)(t - rept) >= 0) { press(repb, 1); rept = t + S.g[G_KRATE]; }
     if ((int32_t)(t - next) >= 0) { static int was; int busy = 0; for (int i = 0; i < NT; i++) busy |= E.v[i].eAmp.st; busy |= mode || (msgAt && t - msgAt < 1400); if (dirty || ((busy || was || t - stall > 500) && (int32_t)(t - anim) >= 0)) { dirty = 0; anim = t + 32; was = busy; draw(); plat_present(); } next = t + 16; }
     usleep(2000); }

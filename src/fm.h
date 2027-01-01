@@ -31,6 +31,7 @@ typedef struct {
 } FmVoice;
 typedef struct {
   FmVoice v[FM_TRACKS];
+  int clean;                                   /* 1 = no output saturation (stems) */
   float delayTime, delayFb, revDecay, master;  /* sec, 0..1, sec, gain */
   float cb[2][4096]; int cw; float cp;
   float db[2][96000]; int dw; float df[2];

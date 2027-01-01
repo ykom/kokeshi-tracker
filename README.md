@@ -24,6 +24,7 @@ An FM synth tracker for the original Anbernic RG35XX. Write songs with a D-pad a
 - The same copy / paste / clear / undo keys on every screen
 - Live graphs for the algorithm, envelopes, filter and waveform, with a short explanation of every parameter
 - Any number of songs, 12 factory instruments
+- WAV export: stereo mix or one file per track
 
 No samples: everything, drums included, is synthesized.
 
@@ -80,11 +81,17 @@ START        Play / stop    R1 + START  Play the song
 Y            Mute the track
 SELECT       INST: rename the instrument (up to 7 letters)
 L2 / R2      Help
-MENU         Save, songs, exit
+MENU         Save, songs, WAV export, exit
 
 SONGS  (MENU, then Y)
 A load / X new / Y duplicate / SELECT rename / R1 + X twice delete
 Songs are the .kok files in Kokeshi/songs: back them up by copying them.
+
+WAV EXPORT  (MENU, then SELECT)
+A stereo mix, as you hear it (muted tracks stay silent)
+Y one file per track, with its effects, for mixing on a computer
+Exports the block of song rows around the cursor, once, plus the reverb tail.
+48 kHz, 24 bit files in Kokeshi/wav. About 17 MB per minute and file.
 
 SONG ORDER
 All tracks change row together. A row lasts as long as its longest chain,

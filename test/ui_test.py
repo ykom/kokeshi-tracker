@@ -54,6 +54,27 @@ tap('R+B', 'R+B', 'B+right', 'R+A'); ok(save()[INST + 128:INST + 192] == b0[INST
 INAME = INST + 32 * 64
 tap('B+left', 'B+left', 'B+left', 'SEL', 'down', 'right', 'X'); shot('inst_rename'); tap('A'); ok(save()[INAME:INAME + 8] == b'Q D\0\0\0\0\0', 'instrument rename'); undo_ok(b0, 'instrument rename')
 tap('SEL', 'up', 'B'); ok(save() == b0, 'instrument rename cancelled')
+# wav export
+import array, math, wave
+def wav(n):
+    w = wave.open(f'{APP}/wav/{n}.wav'); assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (2, 3, 48000)
+    d = w.readframes(w.getnframes()); return [int.from_bytes(d[i:i + 3], 'little', signed=True) / 8388607 for i in range(0, len(d), 3)]
+def wait_export(key):
+    tap('M', 'SEL', key); t = time.time(); time.sleep(.5); shot('exporting')
+    while time.time() - t < 200:
+        a = frame(); time.sleep(.5)
+        if a == frame(): break
+    shot('exported'); tap('B')
+tap('R+left', 'R+left', 'R+left', 'A+right'); tap('R+left'); tap('A+up', 'A+up', 'A+up', 'A+up', 'A+up', 'A+up', 'A+up', 'A+up', 'A+up', 'A+up', 'A+up', 'A+up', 'A+up', 'A+up', 'A+up', 'A+up'); tap('R+right')  # fast tempo keeps the test short
+tap('M', 'SEL'); shot('export'); tap('B')
+wait_export('A'); wait_export('Y'); files = sorted(os.listdir(APP + '/wav')); ok(files == ['DEMO_01.wav'] + [f'DEMO_02_T{i}.wav' for i in range(1, 9)], 'export writes ' + ' '.join(files))
+mix = wav('DEMO_01'); stems = [wav(f'DEMO_02_T{i}') for i in range(1, 9)]; n = min(map(len, [mix] + stems)); err = max(abs(math.tanh(sum(s[i] for s in stems)) - mix[i]) for i in range(0, n, 7))
+ok(max(map(abs, mix)) > .3 and err < .002, f'the tracks add up to the mix (largest error {err:.5f}, {len(mix) / 96000:.1f} s)')
+ok(max(map(abs, mix[-2000:])) < 2e-4, 'ends in silence')
+song = save(); tap('M', 'SEL', 'Y'); time.sleep(.4); tap('B'); time.sleep(.6); shot('cancelled'); tap('B'); ok(sorted(os.listdir(APP + '/wav')) == files, 'cancel leaves no files')
+tap('right'); tap('left'); ok(save() == song, 'no key is stuck after the export')
+tap('ST'); time.sleep(.4); ok(moving(), 'plays again after the export'); tap('ST', *['R+Y'] * 17); ok(save() == b0, 'back to the start with undo')
+tap('R+right', 'R+right', 'R+right')
 # song files
 tap('M'); shot('menu'); tap('Y'); shot('songs'); tap('Y'); time.sleep(.3); ok(songs() == ['DEMO.kok', 'SONG01.kok'] and read('SONG01') == b0, 'duplicate')
 tap('SEL', 'up', 'right', 'up'); shot('rename'); tap('A'); time.sleep(.3); ok(songs() == ['DEMO.kok', 'RNNG01.kok'], 'rename ' + str(songs()))

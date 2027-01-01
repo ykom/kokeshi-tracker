@@ -1,4 +1,4 @@
-KOKESHI TRACKER 0.1.0-beta
+KOKESHI TRACKER 0.2.0-beta
 An FM synth tracker for the original Anbernic RG35XX (GarlicOS)
 by Yuta Komatsu (github.com/ykom)
 
@@ -41,11 +41,17 @@ START        Play / stop    R1 + START  Play the song
 Y            Mute the track
 SELECT       INST: rename the instrument (up to 7 letters)
 L2 / R2      Help
-MENU         Save, songs, exit
+MENU         Save, songs, WAV export, exit
 
 SONGS  (MENU, then Y)
 A load / X new / Y duplicate / SELECT rename / R1 + X twice delete
 Songs are the .kok files in Kokeshi/songs: back them up by copying them.
+
+WAV EXPORT  (MENU, then SELECT)
+A stereo mix, as you hear it (muted tracks stay silent)
+Y one file per track, with its effects, for mixing on a computer
+Exports the block of song rows around the cursor, once, plus the reverb tail.
+48 kHz, 24 bit files in Kokeshi/wav. About 17 MB per minute and file.
 
 SONG ORDER
 All tracks change row together. A row lasts as long as its longest chain,
