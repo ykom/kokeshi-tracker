@@ -121,9 +121,11 @@ and testing on the device. The code was written by Claude (Anthropic) under his 
 
 Kokeshi Tracker is made with great respect for the instruments and programs that inspired it:
 
-- **Elektron**: for the way their machines are operated. Copy, paste and clear that work the same everywhere, and
-  parameters that can change on every step, come from there. The Digitone also inspired the approach to FM:
-  few parameters, followed by a filter and effects.
+- **Elektron**, for the way their machines are operated: copy, paste and clear that work the same everywhere, and
+  parameters that can change on every step.
+- **Elektron Digitone**, for the structure of the FM voice: four operators, with the third and fourth controlled as one
+  group, eight algorithms, two outputs that can be blended, and then a filter, overdrive and effects.
+  The sound engine itself was written from scratch and does not try to be an exact copy.
 - **[Little Sound Dj](https://www.littlesounddj.com/)**, the **Dirtywave M8** and
   **[LittleGPTracker](https://github.com/djdiskmachine/LittleGPTracker)**: for the song / chain / phrase workflow.
 
