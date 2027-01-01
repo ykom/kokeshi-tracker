@@ -1,0 +1,71 @@
+"""Runs the real program, presses its buttons through a fake joystick and checks the saved songs.
+usage: ui_test.py [host]   (default: ARM binary in qemu-arm-static)   screenshots go to build/shots"""
+import atexit, os, shutil, struct, subprocess, sys, tempfile, time
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXE = [ROOT + '/build/host'] if 'host' in sys.argv else ['qemu-arm-static', '-cpu', 'cortex-a9', ROOT + '/build/kokeshi']
+TMP = tempfile.mkdtemp(); APP = TMP + '/Kokeshi'; SHOTS = ROOT + '/build/shots'
+os.makedirs(SHOTS, exist_ok=True); os.mkdir(APP); os.mkfifo(TMP + '/js0'); fd = os.open(TMP + '/js0', os.O_RDWR)
+ID = dict(A=0, B=1, X=2, Y=3, L=5, R=6, SEL=7, ST=8, M=9, VU=10, VD=11, L2=(2, 1), left=(6, -1), right=(6, 1), up=(7, -1), down=(7, 1))
+proc = None
+def start():
+    global proc; proc = subprocess.Popen(EXE, cwd=APP, env=dict(os.environ, TRK_TEST=TMP)); time.sleep(1)
+def stop(): proc and proc.poll() is None and proc.kill(); shutil.rmtree(TMP, 1)
+atexit.register(stop)
+def ev(b, v):
+    k = ID[b]; os.write(fd, struct.pack('<IhBB', 0, v, 1, k) if isinstance(k, int) else struct.pack('<IhBB', 0, v * k[1] * 32767, 2, k[0])); time.sleep(.03)
+def hold(*k): [ev(b, 1) for b in k]
+def drop(*k): [ev(b, 0) for b in k]
+def tap(*chords):
+    for c in chords: k = c.split('+'); hold(*k); drop(*k[::-1])
+def frame(): return open(TMP + '/fb.raw', 'rb').read()
+def shot(n):
+    time.sleep(.3)
+    try: from PIL import Image
+    except ImportError: return
+    Image.frombytes('RGB', (640, 480), frame(), 'raw', 'BGRX').save(f'{SHOTS}/{n}.png')
+def songs(): return sorted(f for f in os.listdir(APP + '/songs') if f.endswith('.kok'))
+def read(n): return open(f'{APP}/songs/{n}.kok', 'rb').read()
+NAME = 'DEMO'
+def save(): tap('M', 'A'); time.sleep(.15); return read(NAME)
+SONG = 72; CHAIN = SONG + 512; PH = CHAIN + 4096; INST = PH + 255 * 112
+step = lambda b, p, r: b[PH + (p * 16 + r) * 7:PH + (p * 16 + r) * 7 + 7]
+def ok(c, t): print('ok  ' if c else 'FAIL', t); c or sys.exit(1)
+def undo_ok(b0, t): tap('R+Y'); ok(save() == b0, t + ' + undo')
+def moving(): s = set(); [(s.add(hash(frame())), time.sleep(.05)) for _ in range(30)]; return len(s) > 12
+def pause(): time.sleep(1.6)   # end of the "press again" window
+
+start(); shot('first_run'); tap('A'); time.sleep(.5); shot('song')
+tap('ST'); time.sleep(.3); ok(moving(), 'song screen moves while playing'); tap('ST')
+tap('down', 'down', 'ST', 'X', 'X'); time.sleep(.5); ok(moving(), 'phrase screen moves while playing'); shot('phrase'); tap('ST')
+b0 = save(); ok(songs() == ['DEMO.kok'], 'saved as DEMO')
+tap('R+B', 'down', 'down', 'R+A'); ok(step(save(), 0, 2) == step(b0, 0, 0), 'step copy'); undo_ok(b0, 'step copy'); pause()
+tap('R+B', 'R+B', 'B+down', 'R+A'); ok(save()[PH + 112:PH + 224] == b0[PH:PH + 112], 'phrase copy'); undo_ok(b0, 'phrase copy')
+tap('R+X', 'R+X'); ok(all(step(save(), 1, i) == b'\xff\xff\xff\0\0\0\0' for i in range(16)), 'phrase clear'); tap('R+Y'); undo_ok(b0, 'phrase clear')
+tap('R+left', 'down', 'down', 'down', 'down', 'R+A'); ok(save()[CHAIN + 10] == 0, 'phrase pasted on chain'); undo_ok(b0, 'phrase on chain'); pause()
+tap('up', 'up', 'up', 'R+B', 'R+B', 'R+left', 'down', 'down', 'down', 'R+A'); ok(save()[SONG + 40] == 0, 'chain pasted on song'); undo_ok(b0, 'chain on song')
+tap('up', 'up', 'up', 'up', 'up'); hold('R', 'B'); tap('right', 'right', 'down'); drop('B', 'R'); tap('down', 'down', 'down', 'down', 'down', 'R+A')
+b = save(); ok(b[SONG + 40:SONG + 56] == bytes([0, 1, 2] + [255] * 5) * 2, 'song rectangle copy'); undo_ok(b0, 'rectangle')
+tap('up', 'up', 'up', 'right', 'right', 'right', 'right', 'X', 'X'); shot('phrase_bass'); pause()
+hold('R', 'B'); tap('down', 'down'); shot('select'); drop('B', 'R'); tap('down', 'down', 'down', 'down', 'R+A'); b = save()
+ok(all(step(b, 16, 4 + i) == step(b0, 16, i) for i in range(3)), 'held copy of 3 steps'); undo_ok(b0, 'held copy'); tap('up', 'up', 'up', 'up')
+hold('R', 'X'); tap('down', 'down', 'down'); drop('X', 'R'); b = save(); ok(all(step(b, 16, i)[0] == 255 for i in range(4)) and step(b, 16, 5) == step(b0, 16, 5), 'held clear of 4 steps'); undo_ok(b0, 'held clear')
+tap('R+right'); [(shot('inst_' + n), tap('right')) for n in ('fm', 'mod', 'amp', 'filter', 'lfo', 'out')]; tap(*['left'] * 6); pause()
+tap('R+B', 'R+B', 'B+right', 'R+A'); ok(save()[INST + 128:INST + 192] == b0[INST + 64:INST + 128], 'instrument copy'); undo_ok(b0, 'instrument copy')
+INAME = INST + 32 * 64
+tap('B+left', 'B+left', 'B+left', 'SEL', 'down', 'right', 'X'); shot('inst_rename'); tap('A'); ok(save()[INAME:INAME + 8] == b'Q D\0\0\0\0\0', 'instrument rename'); undo_ok(b0, 'instrument rename')
+tap('SEL', 'up', 'B'); ok(save() == b0, 'instrument rename cancelled')
+# song files
+tap('M'); shot('menu'); tap('Y'); shot('songs'); tap('Y'); time.sleep(.3); ok(songs() == ['DEMO.kok', 'SONG01.kok'] and read('SONG01') == b0, 'duplicate')
+tap('SEL', 'up', 'right', 'up'); shot('rename'); tap('A'); time.sleep(.3); ok(songs() == ['DEMO.kok', 'RNNG01.kok'], 'rename ' + str(songs()))
+tap('A'); time.sleep(.5); NAME = 'RNNG01'; tap('A+right'); b = save(); ok(b[SONG] == 1 and read('DEMO') == b0, 'load, edit, save: other song untouched')
+tap('A+right', 'M', 'Y', 'X'); shot('unsaved'); tap('B', 'X', 'X'); time.sleep(.5); ok(read('RNNG01') == b, 'new song, changes discarded')
+NAME = 'SONG01'; n = save(); ok(n[SONG:SONG + 512] == b'\xff' * 512 and n[INST:INST + 64] == b0[INST:INST + 64], 'new song is empty and has the instruments')
+tap('A+right', 'A', 'M', 'Y', 'up', 'up', 'A', 'A'); time.sleep(.6); ok(read('SONG01')[SONG] != 255, 'switching can save first')
+tap('M', 'Y', 'R+X', 'down', 'R+X', 'R+X'); time.sleep(.3); ok(len(songs()) == 2 and 'DEMO.kok' in songs(), 'delete needs two presses, open song is protected ' + str(songs())); tap('B')
+NAME = 'DEMO'; tap('M', 'ST'); ok(proc.wait(10) == 0 and read('DEMO') == b0, 'save + exit')
+start(); tap('R+left'); shot('project'); tap('A+up'); proc.terminate(); ok(proc.wait(10) == 0 and read('DEMO')[8] == 96, 'reopens the last song, keeps the work when killed')
+# a song made before the rename
+shutil.rmtree(APP + '/songs'); os.remove(APP + '/last.cfg'); os.mkdir(TMP + '/FMTracker'); open(TMP + '/FMTracker/song.fmt', 'wb').write(b'FMTRK01\0' + b0[8:])
+start(); tap('M', 'X'); proc.wait(10); ok(songs() == ['SONG01.kok'] and read('SONG01') == b0, 'imports the FMTracker song')
+open(APP + '/songs/SONG01.kok', 'wb').write(b'broken'); start(); tap('M', 'X'); ok(proc.wait(10) == 0, 'survives a broken file')
+print('ALL PASSED')
