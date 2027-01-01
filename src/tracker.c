@@ -112,7 +112,7 @@ static const struct { const char *nm, *unit; int lo, hi, big; } GP[NG] = {{"TEMP
  {"REVERB DECAY","x0.1s",3,150,10},{"KEY REPEAT DELAY","ms",80,600,50},{"KEY REPEAT RATE","ms",15,200,10},{"AUDIO BUFFER","x64 (restart)",1,32,4}};
 static void put(int p, int r, int n, int v, int i, int c, int cv) { S.ph[p][r] = (Step){n, v, i, {c, 0}, {cv, 0}}; }
 static int fxc(const char *n) { for (int i = 0; i < NP; i++) if (!strcmp(PR[i].nm, n)) return i + 1; return 0; }
-static const int DEFG[NG] = {86, 14, 80, 3, 45, 35, 220, 45, 4}; static uint8_t initp[64];
+static const int DEFG[NG] = {86, 14, 80, 3, 45, 35, 220, 45, 8}; static uint8_t initp[64];
 static void song_new(int demo) {
   memset(&S, 0, sizeof S); memcpy(S.magic, "KOKESHI", 8); memset(S.song, E_, sizeof S.song);
   for (int c = 0; c < 128; c++) for (int r = 0; r < 16; r++) S.chain[c][r][0] = E_;
@@ -356,7 +356,11 @@ static void clone(void) {
 #define NLEN 12
 static char cur[NLEN + 1] = "DEMO", FN[200][NLEN + 1], nbuf[NLEN + 1]; static Song saved; static int expo, files, fsel, fn, naming, npos, ask, delAt = -1; static uint32_t delT;
 static char *fpath(const char *n) { static char b[2][48]; static int k; k ^= 1; snprintf(b[k], 48, "songs/%.12s.kok", n); return b[k]; }
-static int modified(void) { saved.g[15] = S.g[15]; return memcmp(&saved, &S, sizeof S) != 0; }
+/* the audio buffer belongs to the device, not to the song: audio.cfg */
+static int bufcfg = 8;
+static void buf_load(void) { FILE *f = fopen("audio.cfg", "r"); int v; if (f) { if (fscanf(f, "%d", &v) == 1) bufcfg = CLAMP(v, GP[G_BUF].lo, GP[G_BUF].hi); fclose(f); } S.g[G_BUF] = bufcfg; }
+static void buf_save(void) { if (S.g[G_BUF] == bufcfg) return; bufcfg = S.g[G_BUF]; FILE *f = fopen("audio.cfg", "w"); if (f) { fprintf(f, "%d\n", bufcfg); fclose(f); } }
+static int modified(void) { saved.g[G_BUF] = S.g[G_BUF]; saved.g[15] = S.g[15]; return memcmp(&saved, &S, sizeof S) != 0; }
 static int fcmp(const void *a, const void *b) { return strcmp(a, b); }
 static int exists(const char *n) { struct stat st; return !stat(fpath(n), &st); }
 static void scan(void) { /* every song with a usable name */
@@ -371,10 +375,10 @@ static int save_song(void) { if (song_write(fpath(cur))) { say("SAVE FAILED"); r
 static void song_opened(void) { saved = pre = S; un = 0; memset(cr, 0, sizeof cr); memset(cc, 0, sizeof cc); scr = SONG; trk = 0; curIn = 0; curCh = S.song[0][0] < 128 ? S.song[0][0] : 0; curPh = S.chain[curCh][0][0] == E_ ? 0 : S.chain[curCh][0][0]; }
 static void stop_wait(void) { cmd(C_STOP, 0, 0, 0, 0); for (int i = 0; i < 60 && (mode || rt != rh); i++) usleep(5000); }
 static void switch_song(int act) { /* 1 load the selected one, 2 new */
-  ask = 0; stop_wait(); int vol = S.g[15]; char m[32];
+  ask = 0; stop_wait(); int vol = S.g[15], bf = S.g[G_BUF]; char m[32];
   if (act == 1) { if (song_read(fpath(FN[fsel]))) { say("CANNOT READ THIS FILE"); return; } strcpy(cur, FN[fsel]); snprintf(m, 32, "LOADED %s", cur); remember_song(); }
   else { char n[NLEN + 1]; freename(n); song_new(0); strcpy(cur, n); snprintf(m, 32, "NEW SONG %s", cur); }
-  S.g[15] = vol; song_opened(); files = 0; say(m);
+  S.g[15] = vol; S.g[G_BUF] = bf; song_opened(); files = 0; say(m);
 }
 static int dup_file(const char *from, const char *to) {
   FILE *i = fopen(fpath(from), "rb"), *o = i ? fopen(fpath(to), "wb") : 0; int ok = o != 0; char k[4096]; size_t q;
@@ -642,15 +646,15 @@ int main(int argc, char **argv) {
   if (argc > 1 && !strcmp(argv[1], "-version")) { puts(VERSION); return 0; }
   if (plat_video()) { plat_close(); return 1; }
   plat_log("Kokeshi Tracker " VERSION);
-  plat_input(); setup_keys(); boot_song();
+  plat_input(); setup_keys(); boot_song(); buf_load();
   fm_init(&E); plat_audio(S.g[G_BUF] * 64, audio); song_opened();
   uint32_t rept = 0, next = 0, anim = 0; int repb = -1;
   while (!plat_quit) { int r, d; uint32_t t = plat_ms();
     while (plat_event(&r, &d)) { int b = mapbtn(r); if (b < 0) continue; if (b >= B_COUNT) { static uint32_t at; static int src; /* js0 and event may both report it */ int ev = r >= 0x1000; if (d && !(src && ev != src - 1 && t - at < 2000)) { src = ev + 1; at = t; volume(b == B_VUP ? 1 : -1); } continue; } if (d) { press(b, 0); held |= 1 << b; if (b >= B_UP) { repb = b; rept = t + S.g[G_KDELAY]; } } else { held &= ~(1 << b); release(b); if (b == repb) repb = -1; } }
     if (xgo) { int b = xgo - 1; xgo = 0; repb = -1; export_run(b); }
     if (repb >= 0 && (int32_t)(t - rept) >= 0) { press(repb, 1); rept = t + S.g[G_KRATE]; }
-    if ((int32_t)(t - next) >= 0) { static int was; int busy = 0; for (int i = 0; i < NT; i++) busy |= E.v[i].eAmp.st; busy |= mode || (msgAt && t - msgAt < 1400); if (dirty || ((busy || was || t - stall > 500) && (int32_t)(t - anim) >= 0)) { dirty = 0; anim = t + 32; was = busy; draw(); plat_present(); } next = t + 16; }
+    if ((int32_t)(t - next) >= 0) { static int was; int busy = 0; for (int i = 0; i < NT; i++) busy |= E.v[i].eAmp.st; busy |= mode || (msgAt && t - msgAt < 1400); if (dirty || ((busy || was || t - stall > 500) && (int32_t)(t - anim) >= 0)) { dirty = 0; anim = t + 32; was = busy; plat_drawing(1); draw(); plat_present(); } next = t + 16; }
     usleep(2000); }
   if (plat_quit == 1 && modified()) song_write(fpath(cur)); /* killed by the system: keep the work */
-  plat_close(); return 0;
+  buf_save(); plat_close(); return 0;
 }

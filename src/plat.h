@@ -8,6 +8,7 @@ enum { B_A, B_B, B_X, B_Y, B_L1, B_R1, B_L2, B_R2, B_SEL, B_START, B_MENU, B_UP,
 extern uint32_t fb[SCR_H][SCR_W];                     /* XRGB8888 drawing buffer */
 int  plat_video(void);                                /* 0 = ok */
 void plat_present(void);
+void plat_drawing(int state);                         /* 1 while composing a picture: only for the dropout log */
 void plat_input(void);
 int  plat_event(int *raw, int *down);                 /* raw button ids; 1 if an event was read */
 int  plat_default_map(int raw);                       /* -> B_* or -1 */

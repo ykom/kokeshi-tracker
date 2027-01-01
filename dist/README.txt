@@ -62,7 +62,7 @@ Every instrument parameter can be set per step. Also:
 ARP xy arpeggio / RET xx retrigger / KIL xx cut / DEL xx delay (6 ticks = 1 step)
 
 TROUBLE
-XRUN goes up   Note the grey line at the bottom of PROJECT. Try AUDIO BUFFER 8.
+XRUN goes up   Raise AUDIO BUFFER on PROJECT (12 or 16) and restart
 NO AUDIO       See Kokeshi/log.txt
 KEY xx         Unknown button: note the number
 Wrong buttons  Delete keys2.cfg and start again

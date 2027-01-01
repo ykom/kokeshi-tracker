@@ -89,4 +89,6 @@ start(); tap('R+left'); shot('project'); tap('A+up'); proc.terminate(); ok(proc.
 shutil.rmtree(APP + '/songs'); os.remove(APP + '/last.cfg'); os.mkdir(TMP + '/FMTracker'); open(TMP + '/FMTracker/song.fmt', 'wb').write(b'FMTRK01\0' + b0[8:])
 start(); tap('M', 'X'); proc.wait(10); ok(songs() == ['SONG01.kok'] and read('SONG01') == b0, 'imports the FMTracker song')
 open(APP + '/songs/SONG01.kok', 'wb').write(b'broken'); start(); tap('M', 'X'); ok(proc.wait(10) == 0, 'survives a broken file')
+os.remove(APP + '/songs/SONG01.kok'); os.remove(APP + '/last.cfg') if os.path.exists(APP + '/last.cfg') else None; shutil.rmtree(TMP + '/FMTracker')
+start(); tap('R+left', 'up', 'A+right', 'A+right', 'M', 'X'); proc.wait(10); ok(open(APP + '/audio.cfg').read().strip() == '10', 'the audio buffer is remembered without saving the song')
 print('ALL PASSED')

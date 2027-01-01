@@ -63,7 +63,7 @@ int plat_video(void) {
   if (fmem == MAP_FAILED) { fmem = 0; plat_log("fb mmap: %s", strerror(errno)); return -1; }
   return 0;
 }
-void plat_present(void) {
+static void present(void) {
   if (test) { char p[300], q[300]; snprintf(p, 300, "%s/fb.tmp", test); snprintf(q, 300, "%s/fb.raw", test);
     FILE *f = fopen(p, "wb"); if (f) { fwrite(fb, 1, sizeof fb, f); fclose(f); rename(p, q); } return; }
   if (!fmem) return;
@@ -82,6 +82,7 @@ void plat_present(void) {
     }
   }
 }
+void plat_present(void) { plat_drawing(2); present(); plat_drawing(0); }
 /* input: joystick button = n, joystick axis = 0x200+, key event = 0x1000+code */
 static int jfd = -1, efd[8], ne; static int8_t ax[16];
 void plat_input(void) {
@@ -141,11 +142,13 @@ static int alsa_open(int rate, int period, int periods, int fmt) {
   per = iv(&p, SNDRV_PCM_HW_PARAM_PERIOD_SIZE)->min; per = per < 64 ? 64 : per > 2048 ? 2048 : per; fm_sr = rate; s32 = fmt == SNDRV_PCM_FORMAT_S32_LE;
   plat_log("alsa ok %d Hz period %u buffer %u fmt %d", rate, iv(&p, SNDRV_PCM_HW_PARAM_PERIOD_SIZE)->min, iv(&p, SNDRV_PCM_HW_PARAM_BUFFER_SIZE)->min, fmt); return 0;
 }
+static struct { float render, gap; int draw; } xl[32]; static int nx; static volatile int drawing; /* what was going on at each dropout, written to the log on exit */
+void plat_drawing(int s) { drawing = s; } /* 1 = composing the picture, 2 = copying it to the screen */
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
 static void *athread(void *x) {
   (void)x; static int16_t b[4096 * 2]; static int32_t w32[4096 * 2]; struct sched_param sp = {.sched_priority = 40}; double load = 0;
   rtok = !pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp); if (!rtok) setpriority(PRIO_PROCESS, syscall(SYS_gettid), -20);
-  plat_log("rt priority: %s", rtok ? "yes" : "no"); double pk = 0; int pn = 0;
+  plat_log("rt priority: %s", rtok ? "yes" : "no"); double pk = 0, lastw = now(); int pn = 0;
 #if defined(__arm__)
   { uint32_t f; __asm__ volatile("vmrs %0, fpscr" : "=r"(f)); f |= 1u << 24; __asm__ volatile("vmsr fpscr, %0" : : "r"(f)); } /* flush denormals */
 #endif
@@ -160,9 +163,10 @@ static void *athread(void *x) {
     while (n > 0 && tries < 4) {
       struct snd_xferi w = {.buf = s, .frames = n};
       if (ioctl(afd, SNDRV_PCM_IOCTL_WRITEI_FRAMES, &w)) { int er = errno; if (er == EINTR) continue;
-        plat_xruns++; tries++; if (er != EPIPE) { plat_log("pcm write: %s", strerror(er)); usleep(20000); } ioctl(afd, SNDRV_PCM_IOCTL_PREPARE); }
+        plat_xruns++; tries++; if (nx < 32) { double z = now(); xl[nx].render = (float)(u * per / FM_SR * 1e3); xl[nx].gap = (float)((z - lastw) * 1e3); xl[nx++].draw = drawing; } if (er != EPIPE) { plat_log("pcm write: %s", strerror(er)); usleep(20000); } ioctl(afd, SNDRV_PCM_IOCTL_PREPARE); }
       else { s += w.result * fs; n -= w.result; }
     }
+    lastw = now();
   }
   return 0;
 }
@@ -185,6 +189,7 @@ int plat_audio(int period, void (*cb)(int16_t *, int)) {
 go: arun = 1; return pthread_create(&ath, 0, athread, 0);
 }
 void plat_close(void) {
+  for (int i = 0; i < nx; i++) plat_log("xrun %d: %.1f ms to render, %.1f ms since the last write, drawing %d", i + 1, xl[i].render, xl[i].gap, xl[i].draw);
   if (arun) { arun = 0; pthread_join(ath, 0); } if (afd >= 0) close(afd); cpu_fast(0);
   plat_log("exit: cpu %d%% xruns %d", plat_cpu, plat_xruns); memset(fb, 0, sizeof fb); if (!test) plat_present();
 }
