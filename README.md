@@ -30,7 +30,7 @@ An FM synth tracker for the original Anbernic RG35XX. Write songs with a D-pad a
 - Any number of songs, 12 factory instruments
 - WAV export: stereo mix or one file per track
 - Chords from a single note: 24 types, per instrument or per step
-- Performance screen with four animated views, also on a TV through HDMI
+- Performance screen with four animated views
 
 No samples: everything, drums included, is synthesized.
 
@@ -98,11 +98,13 @@ PERFORMANCE SCREEN  (L2)
 Four ways to watch the music. All of it is drawn from the notes that really sound.
 ROKURO  one turn is one phrase, one ring per track
 EMAKI   a picture scroll, pitch upwards
-YAMA    every beat is a mountain range, its peaks are the notes
+YAMA    every beat is a mountain range, its peaks are the notes. The sun beats
+        with the tempo and crosses the sky once per round of the song
 YORU    the rings at night, filling the screen
 Left / right view, up / down track, START play / stop, Y mute, X texts on / off,
 L2 or B back. The view can also be chosen on PROJECT.
-A TV or monitor on the HDMI port shows the same picture, enlarged.
+After a stop the picture runs on until the last notes have faded away.
+HDMI: the picture is enlarged to fit, but this is not tested on a real TV yet.
 
 CHORDS
 CHORD on the AMP page of INST turns one note into a chord, FX CHD does it for a

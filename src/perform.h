@@ -54,30 +54,45 @@ static int pitchy(float n) { return (int)(392 - (CLAMP(n, 20.f, 100.f) - 24) * 4
 /* ---- mountain view: every beat is a new range, its peaks are the notes that sounded ---- */
 #define NR 15
 static float rdg[NR][SCR_W / 4 + 2]; static int rbeat[NR], rcur = -1; static uint8_t crest[1024];
-/* ---- what the audio thread recorded ---- */
+/* ---- time: follows the music, and runs on for a while after the stop so that the picture can fade away ---- */
+static int pplay, prow, pphr; static float pstart, pstop = -1, plimit = -1, sun0, suncyc = 768, sunen, sunx, suny, sunr; static VH plast;
 static float pprog(void) { /* position in the block of song rows, 0..1 */
-  if (mode != M_SONG) return fmodf(ptick / TPH, 1); int a = gr, n = 0, at = 0; while (a > 0 && rowlen(a - 1)) a--; for (int q = a; q < 64 && rowlen(q); q++) { if (q == gr) at = n + gp; n += rowlen(q); } return n ? (at + fmodf(ptick / TPH, 1)) / n : 0;
+  float f = CLAMP((ptick - pstart) / TPH, 0.f, 1.f); if (plast.mode != M_SONG) return f; int a = prow, n = 0, at = 0; while (a > 0 && rowlen(a - 1)) a--; for (int q = a; q < 64 && rowlen(q); q++) { if (q == prow) at = n + pphr; n += rowlen(q); } return n ? MIN((at + f) / n, 1.f) : 0;
+}
+static void sun_cycle(float from, int first) { /* one day lasts until the song repeats, but never less than 4 phrases */
+  int n = 8, rest = 8; if (plast.mode == M_SONG) { int a = prow; n = rest = 0; while (a > 0 && rowlen(a - 1)) a--; for (int q = a; q < 64 && rowlen(q); q++) { n += rowlen(q); if (q >= prow) rest += rowlen(q); } rest -= pphr; if (!first) rest = n; if (n < 1) n = rest = 8; while (rest < 4) rest += n; }
+  sun0 = from; suncyc = rest * TPH;
 }
 static float hist[596]; static int histx;
-static void perform_reset(void) { for (int t = 0; t < NT; t++) { plev[t] = 0; for (int b = 0; b < BINS; b++) lay[t][b] = 0, born[t][b] = -1e6f; } memset(ecol, 0, sizeof ecol); memset(rdg, 0, sizeof rdg); memset(BL, 0, sizeof BL); memset(hist, 0, sizeof hist); for (int i = 0; i < NR; i++) rbeat[i] = -1000; lastbin = ecur = rcur = -1; histx = 0; }
+static void perform_reset(void) { for (int t = 0; t < NT; t++) { plev[t] = 0; for (int b = 0; b < BINS; b++) lay[t][b] = 0, born[t][b] = -1e6f; } memset(ecol, 0, sizeof ecol); memset(rdg, 0, sizeof rdg); memset(BL, 0, sizeof BL); memset(hist, 0, sizeof hist); for (int i = 0; i < NR; i++) rbeat[i] = -1000; lastbin = ecur = rcur = -1; histx = 0; sunen = 0; }
+static void hills(int beat) { for (int i = 0; i < NR; i++) rbeat[i] = beat - NR + 1 + i; rcur = NR - 1; } /* quiet hills, so that the sun has something to rise from */
 static void perform_feed(void) {
-  uint32_t w = vhw; if (w - prd > 1000) prd = w - 1000; float pk = 0;
-  for (; prd != w; prd++) { const VH *h = &vh[prd & 1023]; if (h->tick < ptick - 2) perform_reset(); ptick = h->tick; float ph = fmodf(ptick / TPH, 1); pk = MAX(pk, h->pk);
+  int lag = S.g[G_BUF] * 64 * 4 / 256 - 5; uint32_t w = vhw - (uint32_t)MAX(lag, 0); /* draw what is heard now, not what was just computed */
+  if ((int32_t)(w - prd) > 900) prd = w - 900; float pk = 0;
+  for (; (int32_t)(w - prd) > 0; prd++) { const VH *h = &vh[prd & 1023];
     for (int t = 0; t < NT; t++) plev[t] = h->lev[t];
-    if (!h->mode) continue; pact = plat_ms();
+    if (h->mode) {
+      if (!pplay || h->tick < ptick - 2) { perform_reset(); ptick = pstart = h->tick - fmodf(h->tick, TPH); pplay = 1; prow = h->row; pphr = h->phr; plast = *h; hills((int)(h->tick / 24)); sun_cycle(h->tick, 1); }
+      ptick = h->tick; plast = *h; if (h->row != prow || h->phr != pphr || ptick - pstart > TPH + 1) { prow = h->row; pphr = h->phr; pstart = floorf(ptick / TPH + .02f) * TPH; }
+      if (ptick - sun0 >= suncyc) sun_cycle(sun0 + suncyc, 0); pstop = ptick;
+    } else {
+      if (pplay) { pplay = 0; plimit = pview == 1 ? ptick + EHEAD / EPX + 8 : pview == 2 ? ptick + 24 * NR : ceilf((ptick + TPH) / TPH) * TPH; }
+      if (ptick >= plimit) continue; ptick = MIN(ptick + S.g[G_BPM] * 256 / (fm_sr * 2.5f), plimit); /* afterglow */
+    }
+    pact = plat_ms(); float ph = fmodf(ptick / TPH, 1); pk = MAX(pk, h->pk); sunen += (h->pk - sunen) * .03f;
     if (pview == 0 || pview == 3) { int b = (int)(ph * BINS) % BINS, q = lastbin < 0 ? b : lastbin, guard = 0; for (;;) { for (int t = 0; t < NT; t++) lay[t][q] = h->lev[t], born[t][q] = ptick; if (q == b || ++guard > BINS) break; q = (q + 1) % BINS; } lastbin = b; }
     if (pview == 1) { int c = (int)(ptick * EPX), q = ecur < 0 || c - ecur > 500 ? c : ecur + 1; for (; q <= c; q++) memset(&ecol[q & 511], 0, sizeof(Col)); ecur = c; Col *o = &ecol[c & 511]; for (int i = 0; i < FM_VOICES; i++) { uint8_t k = h->lev[i] < .006f ? 0 : (uint8_t)MIN((.6f + 9.5f * sqrtf(h->lev[i])) * 16, 250.f); if (k > o->h[i]) o->h[i] = k; o->y[i] = pitchy(h->note[i]); o->trk[i] = h->trk[i]; } for (q = c - 1; q > c - 4 && q >= 0; q--) { Col *z = &ecol[q & 511]; int e = 1; for (int i = 0; i < FM_VOICES; i++) e &= !z->h[i]; if (!e) break; *z = *o; } }
     if (pview == 2) { int bt = (int)(ptick / 24); if (rcur < 0 || rbeat[rcur] != bt) { rcur = (rcur + 1) % NR; rbeat[rcur] = bt; memset(rdg[rcur], 0, sizeof rdg[0]); } float *g = rdg[rcur];
       for (int i = 0; i < FM_VOICES; i++) { if (h->lev[i] < .01f) continue; float cx = (h->note[i] - 22) * (SCR_W / 4) / 66.f, pw = 118 * sqrtf(MIN(h->lev[i] * 1.2f, 1.f)), sg = 9 + (h->note[i] < 48 ? 9 : 0); for (int x = MAX(0, (int)(cx - sg * 3)); x <= MIN(SCR_W / 4, (int)(cx + sg * 3)); x++) { float u = fabsf(x - cx) / sg, v = pw / (1 + u * u * 1.4f) - pw * .07f; if (v > g[x]) g[x] += (v - g[x]) * .25f; } } }
     for (int t = 0; t < NT; t++) if (h->hit >> t & 1) { float v = CLAMP(h->lev[t] * 1.6f + .3f, .3f, 1.f); if (pview == 0 || pview == 3) { float a = ph * 6.2831853f, r = rr0 + t * rdr; blot(rcx + sinf(a) * r, rcy - cosf(a) * r, v, t == trk); } else if (pview == 1) for (int i = 0; i < FM_VOICES; i++) if (h->trk[i] == t && (i < NT || h->lev[i] > .003f)) blot(EHEAD, pitchy(h->note[i]), i < NT ? v : v * .7f, t == trk); } }
-  int x = (int)(pprog() * 594); if (mode && (unsigned)x < 594) { if (x < histx - 4) memset(hist, 0, sizeof hist); histx = x; hist[x] = MAX(hist[x], pk); }
+  int x = (int)(pprog() * 594); if (pplay && (unsigned)x < 594) { if (x < histx - 4) memset(hist, 0, sizeof hist); histx = x; hist[x] = MAX(hist[x], pk); }
 }
 /* ---- set up a view: paper, colours, tables ---- */
 static void perform_setup(int v) {
   static int once_; if (!once_) { once_ = 1; for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) grn[y][x] = (uint8_t)(vnoise(x * .11f, y * .8f) * 255); for (int i = 0; i < 1024; i++) crest[i] = (uint8_t)((vnoise(i * .045f, 3) * .5f + vnoise(i * .14f, 9) * .3f + vnoise(i * .45f, 5) * .2f) * 255);
     for (int s = 0; s < 8; s++) for (int a = 0; a < 64; a++) { float an = a * 6.2831853f / 64, c = cosf(an), n = sinf(an); bshape[s][a] = .66f + .45f * vnoise(c * 1.1f + s * 7 + 50, n * 1.1f + s * 3 + 50) + .22f * vnoise(c * 4 + s + 50, n * 4 + s * 5 + 50); }
     for (int y = 0; y < 49; y++) for (int x = 0; x < 49; x++) { float a = atan2f(y - 24, x - 24) / 6.2831853f; bang[y][x] = (int)((a < 0 ? a + 1 : a) * 64) & 63; bdist[y][x] = (uint8_t)MIN(sqrtf((x - 24) * (x - 24) + (y - 24) * (y - 24)) * 8, 255.f); } }
-  int night = v == 3; uint32_t base = night ? NIGHT : PAPER; ink = night ? KINARI : SUMI; red = night ? HOMURA : SHU; pview = v; perform_reset(); float k = night ? .45f : 1;
+  int night = v == 3; uint32_t base = night ? NIGHT : PAPER; ink = night ? KINARI : SUMI; red = night ? HOMURA : SHU; pview = v; perform_reset(); pplay = 0; plimit = -1; hills((int)(ptick / 24)); sun0 = ptick + 9; suncyc = 768; float k = night ? .45f : 1;
   static int8_t tile[256][256]; for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) tile[y][x] = (int8_t)((grn[y][x] / 255.f - .5f) * 6 + (hsh(x, y) - .5f) * 4 + (grn[(y * 3 + 40) & 255][(x + 90) & 255] > 222 ? -4 : 0));
   for (int y = 0; y < SCR_H; y++) for (int x = 0; x < SCR_W; x++) { int n = (int)((tile[y & 255][(x + (y >> 8) * 97) & 255] + (grn[y / 7 & 255][x / 9 & 255] / 255.f - .5f) * 5) * k); int c[3] = {(int)(base >> 16) + n, (int)(base >> 8 & 255) + n, (int)(base & 255) + n}; for (int i = 0; i < 3; i++) c[i] = CLAMP(c[i], 0, 255); pbg[y][x] = c[0] << 16 | c[1] << 8 | c[2]; }
   if (v == 0) ring_setup(208, 212, 38, 20); if (v == 3) ring_setup(320, 240, 46, 24);
@@ -87,11 +102,11 @@ static void ring_marks(float ph, int sel) {
   if (mode) for (int t = 0; t < NT; t++) if (T[t].on && T[t].ph < 255) for (int q = 0; q < 16; q++) { if (S.ph[T[t].ph][q].note >= 120) continue; float a = (q + (q & 1 ? S.g[G_SWING] * .01f : 0)) / 16.f; if (a < ph) continue; float r = rr0 + t * rdr, x = rcx + sinf(a * 6.2831853f) * r, y = rcy - cosf(a * 6.2831853f) * r; for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) if (abs(i) + abs(j) < 4) ppx((int)(x + .5f) + i, (int)(y + .5f) + j, t == sel ? red : ink, abs(i) + abs(j) == 3 ? 45 : 125); }
 }
 static void needle(float ph) { float a = ph * 6.2831853f, r = rr0 + (NT - 1) * rdr + 20; pline(rcx, rcy, rcx + sinf(a) * r, rcy - cosf(a) * r, .8f, red, 230); for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) if (x * x + y * y < 11) ppx(rcx + x, rcy + y, red, 256); }
-static void head(int x, int x1) { char b[48]; pbig(x, 22, ink, cur, 18); phl(x, x1, 52, 200); int s = (int)(ptick * 2.5f / S.g[G_BPM]); snprintf(b, 48, "%d BPM", S.g[G_BPM]); ptxt(x, 58, ink, 230, b); snprintf(b, 48, "%02d:%02d", s / 60, s % 60); ptxt(x1 - 35, 58, ink, 230, b); }
-static void strip(int x0, int w, int y) { char b[32]; if (mode == M_SONG) { snprintf(b, 32, "ROW %02X", gr); ptxt(x0, y - 34, red, 256, b); snprintf(b, 32, "PHRASE %d/%d", gp + 1, MAX(rowlen(gr), 1)); ptxt(x0 + 56, y - 34, ink, 150, b); } phl(x0, x0 + w, y, 64); for (int i = 0; i < w; i++) { int h = (int)(MIN(hist[i * 594 / w], 1.f) * 17 * 16); for (int j = -18; j <= 18; j++) { int c = h - abs(j) * 16 + 8; if (c > 0) ppx(x0 + i, y + j, ink, MIN(c, 16) * 13); } } }
+static void head(int x, int x1) { char b[48]; pbig(x, 22, ink, cur, 18); phl(x, x1, 52, 200); int s = (int)(MAX(MIN(ptick, pstop), 0.f) * 2.5f / S.g[G_BPM]); snprintf(b, 48, "%d BPM", S.g[G_BPM]); ptxt(x, 58, ink, 230, b); snprintf(b, 48, "%02d:%02d", s / 60, s % 60); ptxt(x1 - 35, 58, ink, 230, b); }
+static void strip(int x0, int w, int y) { char b[32]; if (plast.mode == M_SONG) { snprintf(b, 32, "ROW %02X", prow); ptxt(x0, y - 34, red, 256, b); snprintf(b, 32, "PHRASE %d/%d", pphr + 1, MAX(rowlen(prow), 1)); ptxt(x0 + 56, y - 34, ink, 150, b); } phl(x0, x0 + w, y, 64); for (int i = 0; i < w; i++) { int h = (int)(MIN(hist[i * 594 / w], 1.f) * 17 * 16); for (int j = -18; j <= 18; j++) { int c = h - abs(j) * 16 + 8; if (c > 0) ppx(x0 + i, y + j, ink, MIN(c, 16) * 13); } } }
 static void perform_draw(void) {
   if (pview != S.g[G_VIEW]) { perform_setup(S.g[G_VIEW]); prd = vhw; } perform_feed(); memcpy(fb, pbg, sizeof fb); float ph = fmodf(ptick / TPH, 1); int sel = trk; char b[48];
-  if (pview == 0 || pview == 3) { ring_draw(sel); ring_marks(ph, sel); blots_draw(0); if (mode || ptick > 0) needle(ph); }
+  if (pview == 0 || pview == 3) { ring_draw(sel); ring_marks(ph, sel); blots_draw(0); needle(ph); }
   if (pview == 0 && ptext) {
     head(420, 618);
     for (int t = 0; t < NT; t++) { int y = 88 + t * 23; uint32_t c = t == sel ? red : ink; int on = muted[t] ? 50 : plev[t] > .004f ? 256 : 110; snprintf(b, 48, "%d", t + 1); ptxt(420, y, c, on, b); ptxt(436, y, c, on, muted[t] ? "MUTE" : T[t].on || !mode ? S.iname[T[t].inst & 31] : "-"); if (plev[t] > .004f) { notestr(b, CLAMP((int)E.v[t].note, 12, 119)); ptxt(498, y, c, 230, b); } phl(530, 618, y + 8, 40);
@@ -107,10 +122,13 @@ static void perform_draw(void) {
     if (ptext) { head(24, 618); for (int t = 0; t < NT; t++) { int x = 24 + t * 75; snprintf(b, 48, "%d %s", t + 1, muted[t] ? "MUTE" : T[t].on || !mode ? S.iname[T[t].inst & 31] : "-"); ptxt(x, 422, t == sel ? red : ink, muted[t] ? 50 : plev[t] > .004f ? 256 : 110, b); int w = (int)(66 * sqrtf(MIN(plev[t] * 1.5f, 1.f))); for (int i = 0; i < w; i++) for (int j = 0; j < 3; j++) ppx(x + i, 440 + j, t == sel ? red : ink, 220); phl(x, x + 66, 441, 40); } }
   }
   if (pview == 2) {
-    float low = 0; for (int i = 0; i < NT; i++) if (E.v[i].note < 46) low = MAX(low, plev[i]); static float sun; sun += (low - sun) * (low > sun ? .6f : .12f); float p = pprog(), sx = 90 + p * 460, sy = 196 - 96 * sinf(p * 3.14159f), R = 42 + 14 * sun;
+    /* the sun crosses the sky once per round of the song, rises and sets behind the hills, and beats with the tempo */
+    float p = CLAMP((ptick - sun0) / suncyc, 0.f, 1.f), R = 42 + 13 * expf(-fmodf(ptick, 24) / 24 * 4.5f) * MIN(sunen * 3.2f, 1.f), sx = 70 + p * 500, sy = 296 - 198 * sinf(p * 3.14159f);
+    if (!pplay && plimit > pstop) { float g = CLAMP((ptick - pstop) / (plimit - pstop) * 1.25f, 0.f, 1.f); g = g * g * (3 - 2 * g); sy += (296 - sy) * g; } /* stopped: it sets where it is */
+    sunx = sx; suny = sy; sunr = R;
     for (int y = (int)(sy - R - 2); y <= sy + R + 2; y++) for (int x = (int)(sx - R - 2); x <= sx + R + 2; x++) { float d2 = (x - sx) * (x - sx) + (y - sy) * (y - sy); if (d2 > (R + 1) * (R + 1)) continue; float k = R - sqrtf(d2) + .5f; ppx(x, y, red, (int)(225 * CLAMP(k, 0.f, 1.f)) - (grn[y & 255][x & 255] > 190 ? 40 : 0)); }
     float now = ptick / 24; static int16_t hide[SCR_W]; for (int x = 0; x < SCR_W; x++) hide[x] = SCR_H; /* front to back, drawing only what is still visible */
-    for (int n = NR; n >= 1; n--) { int i = (rcur + n) % NR; if (rcur < 0 || rbeat[i] < 0) continue; float z = now - rbeat[i]; if (z < 0 || z > NR - 1) continue; float pz = expf(-z * .2f), by = 196 + 250 * pz, sc = .35f + .75f * pz, rise = MIN(z * 1.6f + .25f, 1.f); int dark = (int)(225 * pz + 22), seed = rbeat[i] * 173, deep = (int)(50 + 90 * pz); if (z > NR - 4) dark = (int)(dark * (NR - 1 - z) / 3);
+    for (int n = NR; n >= 1; n--) { int i = (rcur + n) % NR; if (rcur < 0 || rbeat[i] < -900) continue; float z = now - rbeat[i]; if (z < 0 || z > NR - 1) continue; float pz = expf(-z * .2f), by = 196 + 250 * pz, sc = .35f + .75f * pz, rise = MIN(z * 1.6f + .25f, 1.f); int dark = (int)(225 * pz + 22), seed = rbeat[i] * 173, deep = (int)(50 + 90 * pz); if (z > NR - 4) dark = (int)(dark * (NR - 1 - z) / 3);
       static int16_t top[SCR_W]; static uint8_t vein[SCR_W]; int y0 = SCR_H, y1 = 0; uint16_t ramp[256]; for (int d = 0; d < 256; d++) ramp[d] = d < deep ? dark * (deep - d) / deep : 0;
       for (int x = 0; x < SCR_W; x++) { int q = x >> 2; float f = (x & 3) * .25f, h = rdg[i][q] * (1 - f) + rdg[i][q + 1] * f; h = (h * (.72f + crest[(x + seed) & 1023] * .0019f) + crest[(x * 2 + seed * 3) & 1023] * .06f + 4) * sc * rise; top[x] = (int16_t)MAX(by - h, 0.f); vein[x] = grn[(x + seed) & 255][(seed >> 3) & 255] >> 4; if (top[x] < hide[x]) { y0 = MIN(y0, top[x]); y1 = MAX(y1, MIN(hide[x], top[x] + deep + 60)); } }
       for (int y = y0; y < y1 && y < SCR_H; y++) { uint32_t *o = fb[y]; const uint32_t *b0 = pbg[y]; for (int x = 0; x < SCR_W; x++) { int d = y - top[x]; if (d < 0 || y >= hide[x] || d >= deep + 60) continue; uint32_t m = b0[x]; int a = ramp[d] - (vein[x] * d >> 6); if (a > 0) mixc(&m, ink, a); o[x] = m; } }

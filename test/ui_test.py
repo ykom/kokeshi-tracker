@@ -57,7 +57,7 @@ tap('SEL', 'up', 'B'); ok(save() == b0, 'instrument rename cancelled')
 # performance screen
 tap('R+left', 'R+left', 'R+left', 'L2', 'ST'); time.sleep(.5); seen = []
 for v in ('rokuro', 'emaki', 'yama', 'yoru'): time.sleep(1.2); ok(moving(), v + ' moves'); shot('perform_' + v); seen.append(frame()); tap('right'); time.sleep(.1)
-ok(len(set(seen)) == 4, 'four different views'); tap('down', 'Y', 'Y', 'X', 'X', 'ST'); time.sleep(9); a = frame(); time.sleep(.4); ok(a == frame(), 'the picture stays when the music stops'); tap('L2'); ok(save() == b0, 'the performance screen does not touch the song')
+ok(len(set(seen)) == 4, 'four different views'); tap('down', 'Y', 'Y', 'X', 'X', 'ST'); time.sleep(9); a = frame(); time.sleep(.4); ok(a == frame(), 'the picture stays when the music stops'); tap('ST'); time.sleep(.8); tap('ST'); time.sleep(.5); ok(moving(), 'the picture runs on after the stop'); tap('L2'); ok(save() == b0, 'the performance screen does not touch the song')
 # chords
 tap('X', 'X', 'right', 'right', 'right', 'A'); tap(*['A+left'] * 30); tap('A+right'); c0 = save(); tap(*['A+up'] * 20); b = save(); ok([y for x, y in zip(b0, b) if x != y] == [47], 'chord is an FX'); tap('right', 'A+up', 'A+left'); shot('chord'); ok([y for x, y in zip(b0, save()) if x != y] == [47, 23], 'chord types stay in range'); tap(*['R+Y'] * 60); ok(save() == b0, 'undone'); tap('R+left', 'R+left', 'R+right', 'R+right', 'R+right')
 # wav export

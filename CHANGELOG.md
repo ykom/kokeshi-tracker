@@ -4,7 +4,7 @@
 
 - Performance screen with four views (L2). Help moved to R2
 - Chords: CHORD on the AMP page, FX `CHD`
-- The picture is enlarged when the screen is bigger than 640x480, for example on HDMI
+- The picture is enlarged when the screen is bigger than 640x480, for example on HDMI (not tested on a real TV yet)
 - New songs start at 120 BPM
 
 ## 0.2.0-beta - 2027-01-01

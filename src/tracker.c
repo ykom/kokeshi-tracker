@@ -171,7 +171,7 @@ static void songstep(void) {
   for (int i = 0; i < NT; i++) { Trk *t = &T[i]; int c = S.song[gr][i], n = clen(c), was = t->on; t->srow = gr; t->row = gs; t->on = n > 0; if (n) { t->chain = c; t->crow = gp % n; t->ph = S.chain[c][t->crow][0]; } else if (was) fm_note_off(&E, i); }
 }
 /* what each voice did, for the performance screen */
-typedef struct { float tick, pk, lev[FM_VOICES], note[FM_VOICES]; uint8_t trk[FM_VOICES], hit, mode; } VH;
+typedef struct { float tick, pk, lev[FM_VOICES], note[FM_VOICES]; uint8_t trk[FM_VOICES], hit, mode, row, phr; } VH; /* row, phr: song position at this very moment */
 static VH vh[1024]; static volatile uint32_t vhw; static int hits;
 static void trig(int tn) { Trk *t = &T[tn]; if (muted[tn]) return; hits |= 1 << tn; fm_note_on(&E, tn, &t->p, t->note, t->vel); }
 static void step(int tn) {
@@ -202,7 +202,7 @@ static void mixdown(float *f, int n) { /* sequencer + engine */
   for (int at = 0; at < n;) { int m = MIN(n - at, 256);
     if (mode) { if (left < 1) { dotick(); float sw = S.g[G_SWING] * .01f; left += fm_sr * 2.5f / S.g[G_BPM] * (tick / 6 & 1 ? 1 - sw : 1 + sw); tick++; } if (m > left) m = (int)left; left -= m; }
     fm_render(&E, f + 2 * at, m); at += m;
-    if (xreq) continue; VH *h = &vh[vhw & 1023]; float sw = S.g[G_SWING] * .01f, len = fm_sr * 2.5f / S.g[G_BPM] * ((tick - 1) / 6 & 1 ? 1 - sw : 1 + sw); h->mode = mode; h->tick = mode ? tick - CLAMP(left / len, 0.f, 1.f) : h[(vhw & 1023) ? -1 : 1023].tick; h->hit = hits; hits = 0; h->pk = 0;
+    if (xreq) continue; VH *h = &vh[vhw & 1023]; float sw = S.g[G_SWING] * .01f, len = fm_sr * 2.5f / S.g[G_BPM] * ((tick - 1) / 6 & 1 ? 1 - sw : 1 + sw); h->mode = mode; h->tick = mode ? tick - CLAMP(left / len, 0.f, 1.f) : h[(vhw & 1023) ? -1 : 1023].tick + m * S.g[G_BPM] / (fm_sr * 2.5f); h->row = gr; h->phr = gp; h->hit = hits; hits = 0; h->pk = 0;
     for (int i = (at - m) * 2; i < at * 2; i += 4) { float a = fabsf(f[i]); if (a > h->pk) h->pk = a; }
     for (int i = 0; i < FM_VOICES; i++) { const FmVoice *v = &E.v[i]; h->lev[i] = v->eAmp.v * v->p.vol * v->vel * v->gain; h->note[i] = v->note; h->trk[i] = E.own[i] < 0 ? 255 : E.own[i]; } __sync_synchronize(); vhw++; }
 }
