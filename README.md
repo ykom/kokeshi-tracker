@@ -2,6 +2,10 @@
 
 An FM synth tracker for the original Anbernic RG35XX. Write songs with a D-pad and a few buttons.
 
+[![Watch the video](docs/video.jpg)](https://www.youtube.com/watch?v=opCGMkHvGeE)
+
+**[Watch the video on YouTube](https://www.youtube.com/watch?v=opCGMkHvGeE)** (1 minute, with sound)
+
 > **Beta.** It works and is used on a real device, but expect rough edges. Back up your songs (`Kokeshi/songs/*.kok`) before updating.
 > Bug reports are welcome: please attach `Kokeshi/log.txt`.
 
@@ -27,7 +31,7 @@ An FM synth tracker for the original Anbernic RG35XX. Write songs with a D-pad a
 - Every instrument parameter can be changed on every step
 - The same copy / paste / clear / undo keys on every screen
 - Live graphs for the algorithm, envelopes, filter and waveform, with a short explanation of every parameter
-- Any number of songs, 12 factory instruments
+- Any number of songs, 13 factory instruments
 - WAV export: stereo mix or one file per track
 - Chords from a single note: 24 types, per instrument or per step
 - Performance screen with four animated views
