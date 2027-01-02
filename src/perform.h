@@ -79,7 +79,7 @@ static void perform_feed(void) {
       if (pplay) { pplay = 0; plimit = pview == 1 ? ptick + EHEAD / EPX + 8 : pview == 2 ? ptick + 24 * NR : ceilf((ptick + TPH) / TPH) * TPH; }
       if (ptick >= plimit) continue; ptick = MIN(ptick + S.g[G_BPM] * 256 / (fm_sr * 2.5f), plimit); /* afterglow */
     }
-    pact = plat_ms(); float ph = fmodf(ptick / TPH, 1); pk = MAX(pk, h->pk); sunen += (h->pk - sunen) * .03f;
+    pact = plat_ms(); float ph = fmodf(ptick / TPH, 1); pk = MAX(pk, h->pk); float low = 0; for (int i = 0; i < NT; i++) if (h->note[i] < 46) low = MAX(low, h->lev[i]); sunen += (low - sunen) * (low > sunen ? .137f : .0203f); /* the sun swells with the low notes, at the moment they are heard */
     if (pview == 0 || pview == 3) { int b = (int)(ph * BINS) % BINS, q = lastbin < 0 ? b : lastbin, guard = 0; for (;;) { for (int t = 0; t < NT; t++) lay[t][q] = h->lev[t], born[t][q] = ptick; if (q == b || ++guard > BINS) break; q = (q + 1) % BINS; } lastbin = b; }
     if (pview == 1) { int c = (int)(ptick * EPX), q = ecur < 0 || c - ecur > 500 ? c : ecur + 1; for (; q <= c; q++) memset(&ecol[q & 511], 0, sizeof(Col)); ecur = c; Col *o = &ecol[c & 511]; for (int i = 0; i < FM_VOICES; i++) { uint8_t k = h->lev[i] < .006f ? 0 : (uint8_t)MIN((.6f + 9.5f * sqrtf(h->lev[i])) * 16, 250.f); if (k > o->h[i]) o->h[i] = k; o->y[i] = pitchy(h->note[i]); o->trk[i] = h->trk[i]; } for (q = c - 1; q > c - 4 && q >= 0; q--) { Col *z = &ecol[q & 511]; int e = 1; for (int i = 0; i < FM_VOICES; i++) e &= !z->h[i]; if (!e) break; *z = *o; } }
     if (pview == 2) { int bt = (int)(ptick / 24); if (rcur < 0 || rbeat[rcur] != bt) { rcur = (rcur + 1) % NR; rbeat[rcur] = bt; memset(rdg[rcur], 0, sizeof rdg[0]); } float *g = rdg[rcur];
@@ -122,8 +122,8 @@ static void perform_draw(void) {
     if (ptext) { head(24, 618); for (int t = 0; t < NT; t++) { int x = 24 + t * 75; snprintf(b, 48, "%d %s", t + 1, muted[t] ? "MUTE" : T[t].on || !mode ? S.iname[T[t].inst & 31] : "-"); ptxt(x, 422, t == sel ? red : ink, muted[t] ? 50 : plev[t] > .004f ? 256 : 110, b); int w = (int)(66 * sqrtf(MIN(plev[t] * 1.5f, 1.f))); for (int i = 0; i < w; i++) for (int j = 0; j < 3; j++) ppx(x + i, 440 + j, t == sel ? red : ink, 220); phl(x, x + 66, 441, 40); } }
   }
   if (pview == 2) {
-    /* the sun crosses the sky once per round of the song, rises and sets behind the hills, and beats with the tempo */
-    float p = CLAMP((ptick - sun0) / suncyc, 0.f, 1.f), R = 42 + 13 * expf(-fmodf(ptick, 24) / 24 * 4.5f) * MIN(sunen * 3.2f, 1.f), sx = 70 + p * 500, sy = 296 - 198 * sinf(p * 3.14159f);
+    /* the sun crosses the sky once per round of the song, rises and sets behind the hills */
+    float p = CLAMP((ptick - sun0) / suncyc, 0.f, 1.f), R = 42 + 14 * sunen, sx = 70 + p * 500, sy = 296 - 198 * sinf(p * 3.14159f);
     if (!pplay && plimit > pstop) { float g = CLAMP((ptick - pstop) / (plimit - pstop) * 1.25f, 0.f, 1.f); g = g * g * (3 - 2 * g); sy += (296 - sy) * g; } /* stopped: it sets where it is */
     sunx = sx; suny = sy; sunr = R;
     for (int y = (int)(sy - R - 2); y <= sy + R + 2; y++) for (int x = (int)(sx - R - 2); x <= sx + R + 2; x++) { float d2 = (x - sx) * (x - sx) + (y - sy) * (y - sy); if (d2 > (R + 1) * (R + 1)) continue; float k = R - sqrtf(d2) + .5f; ppx(x, y, red, (int)(225 * CLAMP(k, 0.f, 1.f)) - (grn[y & 255][x & 255] > 190 ? 40 : 0)); }

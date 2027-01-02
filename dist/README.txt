@@ -52,8 +52,8 @@ PERFORMANCE SCREEN  (L2)
 Four ways to watch the music. All of it is drawn from the notes that really sound.
 ROKURO  one turn is one phrase, one ring per track
 EMAKI   a picture scroll, pitch upwards
-YAMA    every beat is a mountain range, its peaks are the notes. The sun beats
-        with the tempo and crosses the sky once per round of the song
+YAMA    every beat is a mountain range, its peaks are the notes. The sun swells
+        with the low notes and crosses the sky once per round of the song
 YORU    the rings at night, filling the screen
 Left / right view, up / down track, START play / stop, Y mute, X texts on / off,
 L2 or B back. The view can also be chosen on PROJECT.
