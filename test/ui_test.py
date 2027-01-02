@@ -54,6 +54,12 @@ tap('R+B', 'R+B', 'B+right', 'R+A'); ok(save()[INST + 128:INST + 192] == b0[INST
 INAME = INST + 32 * 64
 tap('B+left', 'B+left', 'B+left', 'SEL', 'down', 'right', 'X'); shot('inst_rename'); tap('A'); ok(save()[INAME:INAME + 8] == b'Q D\0\0\0\0\0', 'instrument rename'); undo_ok(b0, 'instrument rename')
 tap('SEL', 'up', 'B'); ok(save() == b0, 'instrument rename cancelled')
+# performance screen
+tap('R+left', 'R+left', 'R+left', 'L2', 'ST'); time.sleep(.5); seen = []
+for v in ('rokuro', 'emaki', 'yama', 'yoru'): time.sleep(1.2); ok(moving(), v + ' moves'); shot('perform_' + v); seen.append(frame()); tap('right'); time.sleep(.1)
+ok(len(set(seen)) == 4, 'four different views'); tap('down', 'Y', 'Y', 'X', 'X', 'ST'); time.sleep(9); a = frame(); time.sleep(.4); ok(a == frame(), 'the picture stays when the music stops'); tap('L2'); ok(save() == b0, 'the performance screen does not touch the song')
+# chords
+tap('X', 'X', 'right', 'right', 'right', 'A'); tap(*['A+left'] * 30); tap('A+right'); c0 = save(); tap(*['A+up'] * 20); b = save(); ok([y for x, y in zip(b0, b) if x != y] == [47], 'chord is an FX'); tap('right', 'A+up', 'A+left'); shot('chord'); ok([y for x, y in zip(b0, save()) if x != y] == [47, 23], 'chord types stay in range'); tap(*['R+Y'] * 60); ok(save() == b0, 'undone'); tap('R+left', 'R+left', 'R+right', 'R+right', 'R+right')
 # wav export
 import array, math, wave
 def wav(n):
@@ -90,5 +96,12 @@ shutil.rmtree(APP + '/songs'); os.remove(APP + '/last.cfg'); os.mkdir(TMP + '/FM
 start(); tap('M', 'X'); proc.wait(10); ok(songs() == ['SONG01.kok'] and read('SONG01') == b0, 'imports the FMTracker song')
 open(APP + '/songs/SONG01.kok', 'wb').write(b'broken'); start(); tap('M', 'X'); ok(proc.wait(10) == 0, 'survives a broken file')
 os.remove(APP + '/songs/SONG01.kok'); os.remove(APP + '/last.cfg') if os.path.exists(APP + '/last.cfg') else None; shutil.rmtree(TMP + '/FMTracker')
-start(); tap('R+left', 'up', 'A+right', 'A+right', 'M', 'X'); proc.wait(10); ok(open(APP + '/audio.cfg').read().strip() == '10', 'the audio buffer is remembered without saving the song')
+start(); tap('R+left', 'up', 'up', 'A+right', 'A+right', 'M', 'X'); proc.wait(10); ok(open(APP + '/audio.cfg').read().split()[0] == '10', 'the audio buffer is remembered without saving the song')
+for z, bp in (('1280x720x32', 4), ('1280x720x16', 2), ('1920x1080x32', 4), ('640x480x16', 2)):
+    os.environ['TRK_SCREEN'] = z; start(); w, h = map(int, z.split('x')[:2]); d = open(TMP + '/screen.raw', 'rb').read(); f = frame(); vw = h * 4 // 3; ox = (w - vw) // 2; good = True
+    for y in range(3, h, 41):
+        for x in range(3, vw, 53):
+            s = (y * 480 // h * 640 + (x * ((640 << 16) // vw) >> 16)) * 4; q = (y * w + x + ox) * bp; b8, g8, r8 = f[s:s + 3]
+            good &= d[q:q + 3] == f[s:s + 3] if bp == 4 else int.from_bytes(d[q:q + 2], 'little') == (r8 >> 3 << 11 | g8 >> 2 << 5 | b8 >> 3)
+    ok(good and (ox == 0 or d[:bp] == bytes(bp)), 'fills a ' + z + ' screen'); tap('M', 'X'); proc.wait(10)
 print('ALL PASSED')

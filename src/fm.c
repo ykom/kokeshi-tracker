@@ -29,17 +29,34 @@ static inline float env(FmEnvState *e, const FmAdsr *p, const EC *c) {
 void fm_init(FmEngine *e) {
   if (!ready) { for (int i = 0; i <= 2048; i++) sintab[i] = sinf(TAU * i / 2048.f); for (int i = 0; i < 2050; i++) thtab[i] = tanhf(i / 256.f); ready = 1; }
   memset(e, 0, sizeof *e);
-  e->delayTime = .375f; e->delayFb = .45f; e->revDecay = 3.f; e->master = .5f;
-  for (int i = 0; i < FM_TRACKS; i++) e->v[i].rng = 7919u * (i + 1);
+  e->extra = FM_VOICES - FM_TRACKS; e->delayTime = .375f; e->delayFb = .45f; e->revDecay = 3.f; e->master = .5f;
+  for (int i = 0; i < FM_VOICES; i++) { e->v[i].rng = 7919u * (i + 1); e->v[i].gain = 1; e->own[i] = i < FM_TRACKS ? i : -1; }
 }
-void fm_note_on(FmEngine *e, int t, const FmPatch *p, float n, float vel) {
+const struct FmChord fm_chords[FM_CHORDS] = {{"OFF",0,{0}},{"OCTAVE",1,{12}},{"FIFTH",1,{7}},{"FIFTH+OCT",2,{7,12}},{"MAJOR",2,{4,7}},{"MINOR",2,{3,7}},{"SUS2",2,{2,7}},{"SUS4",2,{5,7}},{"DIM",2,{3,6}},{"AUG",2,{4,8}},
+ {"MAJ7",3,{4,7,11}},{"MIN7",3,{3,7,10}},{"7",3,{4,7,10}},{"MIN7B5",3,{3,6,10}},{"6",3,{4,7,9}},{"MIN6",3,{3,7,9}},{"ADD9",3,{4,7,14}},{"MIN ADD9",3,{3,7,14}},{"MAJ9",3,{4,11,14}},{"MIN9",3,{3,10,14}},{"7SUS4",3,{5,7,10}},
+ {"MAJ7 OPEN",3,{7,11,16}},{"MIN7 OPEN",3,{7,10,15}},{"MIN11",3,{10,15,17}},{"QUARTAL",3,{5,10,15}}};
+void fm_voice_on(FmEngine *e, int t, const FmPatch *p, float n, float vel) {
   FmVoice *v = &e->v[t];
   if (v->eAmp.st == 0) { memset(v->ph, 0, sizeof v->ph); v->s1 = v->s2 = v->t1 = v->t2 = v->h1 = 0; v->out3[0] = v->out3[1] = 0; }
   v->p = *p; v->note = n; v->vel = vel; v->pe = 1; v->tick = 0;
   v->eA.st = v->eB.st = v->eAmp.st = v->eF.st = 1; v->eA.v = v->eB.v = v->eF.v = 0; /* amp keeps level: no click */
 }
-void fm_note_off(FmEngine *e, int t) {
-  FmVoice *v = &e->v[t]; FmEnvState *s[4] = {&v->eA, &v->eB, &v->eAmp, &v->eF};
+static void voice_off(FmVoice *v);
+void fm_note_on(FmEngine *e, int t, const FmPatch *p, float n, float vel) {
+  const struct FmChord *c = &fm_chords[p->chord < 0 || p->chord >= FM_CHORDS ? 0 : p->chord]; int used[FM_VOICES] = {0}, got = 0, slot[3];
+  const int top = FM_TRACKS + e->extra;
+  for (int k = 0; k < c->n; k++) { int b = -1; /* a voice this track already has, else a silent one, else the quietest one that is fading out */
+    for (int i = FM_TRACKS; i < top && b < 0; i++) if (!used[i] && e->own[i] == t) b = i;
+    for (int i = FM_TRACKS; i < top && b < 0; i++) if (!used[i] && !e->v[i].eAmp.st) b = i;
+    if (b < 0) for (int i = FM_TRACKS; i < top; i++) if (!used[i] && e->v[i].eAmp.st == 3 && (b < 0 || e->v[i].eAmp.v < e->v[b].eAmp.v)) b = i;
+    if (b < 0) break; used[b] = 1; slot[got++] = b; }
+  for (int i = FM_TRACKS; i < FM_VOICES; i++) if (!used[i] && e->own[i] == t) { voice_off(&e->v[i]); e->own[i] = -1; }
+  float g = got ? 1.f / sqrtf(1.f + got * .8f) : 1.f; fm_voice_on(e, t, p, n, vel); e->v[t].gain = g;
+  for (int k = 0; k < got; k++) { int i = slot[k]; fm_voice_on(e, i, p, n + c->iv[k], vel); e->v[i].gain = g; e->own[i] = t; e->off[i] = c->iv[k]; }
+}
+void fm_note_off(FmEngine *e, int t) { for (int i = 0; i < FM_VOICES; i++) if (e->own[i] == t) voice_off(&e->v[i]); }
+static void voice_off(FmVoice *v) {
+  FmEnvState *s[4] = {&v->eA, &v->eB, &v->eAmp, &v->eF};
   for (int i = 0; i < 4; i++) if (s[i]->st) s[i]->st = 3;
 }
 static void control(FmVoice *v) {
@@ -61,7 +78,7 @@ static void control(FmVoice *v) {
   v->g = tanf(3.14159265f * fc / FM_SR); v->k = 2.f - 1.9f * p->res;
   v->hpA = 1.f - expf(-TAU * p->hp / FM_SR);
   if (pan < -1) pan = -1; if (pan > 1) pan = 1;
-  float a = (pan + 1.f) * .125f; v->gl = sn(a + .25f) * p->vol * v->vel; v->gr = sn(a) * p->vol * v->vel;
+  float a = (pan + 1.f) * .125f; v->gl = sn(a + .25f) * p->vol * v->vel * v->gain; v->gr = sn(a) * p->vol * v->vel * v->gain;
 }
 static void chorus(FmEngine *e, float in, float *l, float *r) {
   e->cb[0][e->cw] = in; e->cp += .55f / FM_SR; if (e->cp >= 1) e->cp -= 1;
@@ -79,7 +96,7 @@ void fm_render(FmEngine *e, float *out, int n) {
   enum { BK = 64 };
   while (n > 0) {
     int m = n < BK ? n : BK; float L[BK] = {0}, R[BK] = {0}, sc[BK] = {0}, sd[BK] = {0}, sr[BK] = {0};
-    for (int t = 0; t < FM_TRACKS; t++) {
+    for (int t = 0; t < FM_VOICES; t++) {
       FmVoice *v = &e->v[t]; if (!v->eAmp.st) continue; FmPatch *p = &v->p;
       const FmAdsr *ad[4] = {&p->env2, &p->env34, &p->amp, &p->flt}; EC c[4];
       for (int i = 0; i < 4; i++) { c[i].a = coef(ad[i]->a); c[i].d = coef(ad[i]->d); c[i].r = coef(ad[i]->r); }

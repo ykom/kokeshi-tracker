@@ -45,8 +45,10 @@ void plat_diag(char *o, int n) {
   char p[96], f[32], g[32], c[32]; snprintf(p, 96, CPUP, 0, "cpufreq/scaling_cur_freq"); rdline(p, f, 32); snprintf(p, 96, CPUP, 0, "cpufreq/scaling_governor"); rdline(p, g, 32); rdline("/sys/devices/system/cpu/online", c, 32);
   snprintf(o, n, "%dMHz %.5s C%.5s RT%d PK%d%%", atoi(f) / 1000, g, c, rtok, plat_peak);
 }
-uint32_t plat_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000u + t.tv_nsec / 1000000; }
+uint32_t plat_clock_fake; /* tools/viewdemo.c */
+uint32_t plat_ms(void) { if (plat_clock_fake) return plat_clock_fake; struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000u + t.tv_nsec / 1000000; }
 static void onsig(int s) { (void)s; plat_quit = 1; }
+static void fbinfo(const char *why);
 int plat_video(void) {
   lg = fopen("log.txt", "w"); test = getenv("TRK_TEST");
   signal(SIGTERM, onsig); signal(SIGINT, onsig); signal(SIGHUP, onsig);
@@ -56,31 +58,46 @@ int plat_video(void) {
   if (ffd < 0) { plat_log("fb open: %s", strerror(errno)); return -1; }
   if (ioctl(ffd, FBIOGET_VSCREENINFO, &vi) || ioctl(ffd, FBIOGET_FSCREENINFO, &fi)) { plat_log("fb info: %s", strerror(errno)); return -1; }
   if (vi.yoffset) { vi.yoffset = 0; ioctl(ffd, FBIOPAN_DISPLAY, &vi); ioctl(ffd, FBIOGET_VSCREENINFO, &vi); }
-  plat_log("fb %s %ux%u virt %ux%u off %u,%u bpp %u line %u len %u rgb %u/%u %u/%u %u/%u a %u/%u", fi.id, vi.xres, vi.yres, vi.xres_virtual, vi.yres_virtual,
-    vi.xoffset, vi.yoffset, vi.bits_per_pixel, fi.line_length, fi.smem_len, vi.red.offset, vi.red.length, vi.green.offset, vi.green.length, vi.blue.offset, vi.blue.length, vi.transp.offset, vi.transp.length);
+  fbinfo("start");
   if (vi.bits_per_pixel != 16 && vi.bits_per_pixel != 32) { plat_log("fb: unsupported depth"); return -1; }
   flen = fi.smem_len; fmem = mmap(0, flen, PROT_READ | PROT_WRITE, MAP_SHARED, ffd, 0);
   if (fmem == MAP_FAILED) { fmem = 0; plat_log("fb mmap: %s", strerror(errno)); return -1; }
   return 0;
 }
+/* copy fb to a screen of any size, keeping 4:3. Rows are built in normal memory: reading or poking the framebuffer is slow */
+static void blit(uint8_t *mem, size_t len, int sw, int sh, int x0, int y0, int pitch, const struct fb_var_screeninfo *v) {
+  static uint8_t row[4096 * 4]; int bp = v->bits_per_pixel / 8, w = SCR_W, h = SCR_H; if (sh > SCR_H && sw > SCR_W) { h = sh; w = sh * SCR_W / SCR_H; if (w > sw) { w = sw; h = sw * SCR_H / SCR_W; } } else { if (w > sw) w = sw; if (h > sh) h = sh; }
+  int ox = (sw - w) / 2 + x0, oy = (sh - h) / 2 + y0, big = w > SCR_W, last = -1, std = bp == 4 && v->red.offset == 16 && v->green.offset == 8 && v->blue.offset == 0; if (w > 4096) return;
+  for (int y = 0; y < h; y++) {
+    int sy = big ? y * SCR_H / h : y; size_t at = (size_t)(y + oy) * pitch + ox * bp; if (at + (size_t)w * bp > len) break; const uint32_t *s = fb[sy];
+    if (sy != last) { last = sy; uint32_t fx = 0, st = big ? ((uint32_t)SCR_W << 16) / w : 1u << 16;
+      if (std) { uint32_t *o = (uint32_t *)row; for (int x = 0; x < w; x++, fx += st) o[x] = s[fx >> 16] | 0xff000000u; }
+      else for (int x = 0; x < w; x++, fx += st) { uint32_t c = s[fx >> 16], r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+        uint32_t q = r >> (8 - v->red.length) << v->red.offset | g >> (8 - v->green.length) << v->green.offset | b >> (8 - v->blue.length) << v->blue.offset;
+        if (v->transp.length) q |= ((1u << v->transp.length) - 1) << v->transp.offset; if (bp == 4) ((uint32_t *)row)[x] = q; else ((uint16_t *)row)[x] = q; } }
+    memcpy(mem + at, row, (size_t)w * bp);
+  }
+}
+static void fbinfo(const char *why) {
+  plat_log("%s: fb %s %ux%u virt %ux%u off %u,%u bpp %u line %u len %u rgb %u/%u %u/%u %u/%u a %u/%u", why, fi.id, vi.xres, vi.yres, vi.xres_virtual, vi.yres_virtual,
+    vi.xoffset, vi.yoffset, vi.bits_per_pixel, fi.line_length, fi.smem_len, vi.red.offset, vi.red.length, vi.green.offset, vi.green.length, vi.blue.offset, vi.blue.length, vi.transp.offset, vi.transp.length);
+}
+static void fbcheck(void) { /* the mode may change when a HDMI cable is plugged in */
+  static int n; if (++n % 30) return; static char hd[32] = "?"; char h[32]; static const char *P[] = {"/sys/class/switch/hdmi/state", "/sys/class/hdmi/hdmi/state"};
+  for (int i = 0; i < 2; i++) if (!rdline(P[i], h, 32)) { if (strcmp(h, hd)) { plat_log("%s = %s", P[i], h); strcpy(hd, h); } break; }
+  struct fb_var_screeninfo v; struct fb_fix_screeninfo f; if (ioctl(ffd, FBIOGET_VSCREENINFO, &v) || ioctl(ffd, FBIOGET_FSCREENINFO, &f)) return;
+  if (v.xres == vi.xres && v.yres == vi.yres && v.bits_per_pixel == vi.bits_per_pixel && f.line_length == fi.line_length && f.smem_len == fi.smem_len && v.yoffset == vi.yoffset && v.xoffset == vi.xoffset) return;
+  if (v.bits_per_pixel != 16 && v.bits_per_pixel != 32) return;
+  int clr = v.xres != vi.xres || v.yres != vi.yres; if (f.smem_len != flen) { munmap(fmem, flen); flen = f.smem_len; fmem = mmap(0, flen, PROT_READ | PROT_WRITE, MAP_SHARED, ffd, 0); if (fmem == MAP_FAILED) { fmem = 0; plat_log("fb remap: %s", strerror(errno)); return; } }
+  vi = v; fi = f; fbinfo("screen changed"); if (clr) for (unsigned y = 0; y < vi.yres; y++) { size_t at = (size_t)(y + vi.yoffset) * fi.line_length; if (at + fi.line_length <= flen) memset(fmem + at, 0, fi.line_length); }
+}
 static void present(void) {
   if (test) { char p[300], q[300]; snprintf(p, 300, "%s/fb.tmp", test); snprintf(q, 300, "%s/fb.raw", test);
-    FILE *f = fopen(p, "wb"); if (f) { fwrite(fb, 1, sizeof fb, f); fclose(f); rename(p, q); } return; }
-  if (!fmem) return;
-  int bp = vi.bits_per_pixel / 8, w = vi.xres < SCR_W ? vi.xres : SCR_W, h = vi.yres < SCR_H ? vi.yres : SCR_H;
-  int ox = (vi.xres - w) / 2 + vi.xoffset, oy = (vi.yres - h) / 2 + vi.yoffset;
-  int std = bp == 4 && vi.red.offset == 16 && vi.green.offset == 8 && vi.blue.offset == 0; uint32_t z = 0; ioctl(ffd, FBIO_WAITFORVSYNC, &z);
-  for (int y = 0; y < h; y++) {
-    size_t at = (size_t)(y + oy) * fi.line_length + ox * bp; if (at + (size_t)w * bp > flen) break;
-    uint8_t *d = fmem + at; const uint32_t *s = fb[y];
-    if (std) { uint32_t *o = (uint32_t *)d; for (int x = 0; x < w; x++) o[x] = s[x] | 0xff000000u; continue; }
-    for (int x = 0; x < w; x++) {
-      uint32_t r = s[x] >> 16 & 255, g = s[x] >> 8 & 255, b = s[x] & 255;
-      uint32_t v = r >> (8 - vi.red.length) << vi.red.offset | g >> (8 - vi.green.length) << vi.green.offset | b >> (8 - vi.blue.length) << vi.blue.offset;
-      if (vi.transp.length) v |= ((1u << vi.transp.length) - 1) << vi.transp.offset;
-      if (bp == 4) ((uint32_t *)d)[x] = v; else ((uint16_t *)d)[x] = v;
-    }
-  }
+    FILE *f = fopen(p, "wb"); if (f) { fwrite(fb, 1, sizeof fb, f); fclose(f); rename(p, q); }
+    int w, h, b; const char *z = getenv("TRK_SCREEN"); if (z && sscanf(z, "%dx%dx%d", &w, &h, &b) == 3) { static uint8_t m[1920 * 1080 * 4]; struct fb_var_screeninfo v = {0}; v.bits_per_pixel = b; v.blue.length = b == 16 ? 5 : 8; v.green = (struct fb_bitfield){b == 16 ? 5 : 8, b == 16 ? 6 : 8, 0}; v.red = (struct fb_bitfield){b == 16 ? 11 : 16, b == 16 ? 5 : 8, 0};
+      blit(m, sizeof m, w, h, 0, 0, w * b / 8, &v); snprintf(q, 300, "%s/screen.raw", test); f = fopen(q, "wb"); if (f) { fwrite(m, 1, (size_t)w * h * b / 8, f); fclose(f); } }
+    return; }
+  if (!fmem) return; fbcheck(); if (!fmem) return; uint32_t z = 0; ioctl(ffd, FBIO_WAITFORVSYNC, &z); blit(fmem, flen, vi.xres, vi.yres, vi.xoffset, vi.yoffset, fi.line_length, &vi);
 }
 void plat_present(void) { plat_drawing(2); present(); plat_drawing(0); }
 /* input: joystick button = n, joystick axis = 0x200+, key event = 0x1000+code */

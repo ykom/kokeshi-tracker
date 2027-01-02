@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0-beta - unreleased
+
+- Performance screen with four views (L2). Help moved to R2
+- Chords: CHORD on the AMP page, FX `CHD`
+- The picture is enlarged when the screen is bigger than 640x480, for example on HDMI
+- New songs start at 120 BPM
+
 ## 0.2.0-beta - 2027-01-01
 
 - WAV export: stereo mix or one file per track (MENU, then SELECT)

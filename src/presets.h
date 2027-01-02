@@ -20,6 +20,8 @@ static const FmPatch OHAT = {.alg=3,.ratio={5.43f,7.9f,9.31f,13.7f},.fb=3,.mix=.
  .flt={0,.1f,0,.1f},.cutoff=14000,.hp=6500,.noise=.3f,.vol=.7f,.pan=.25f,.rev=.1f};
 static const FmPatch EPNO = {.alg=2,.ratio={1,1,1,14},.detune=5,.mix=.25f,.lv2=1.3f,.lv34=.7f,.env2={.001f,1.5f,.15f,.3f},.env34={.001f,.25f,0,.2f},.amp={.002f,2.5f,.2f,.35f},
  .flt={.001f,1,.3f,.3f},.cutoff=1800,.res=.1f,.fltEnv=1.5f,.hp=60,.drive=.1f,.vol=.42f,.cho=.45f,.rev=.25f,.lfo={{4.5f,.25f,FM_LFO_PAN}}};
+static const FmPatch EPCH = {.alg=2,.ratio={1,1,1,14},.detune=5,.mix=.25f,.lv2=1.1f,.lv34=.6f,.env2={.001f,1.8f,.15f,.4f},.env34={.001f,.25f,0,.2f},.amp={.003f,3,.25f,.5f},
+ .flt={.001f,1,.3f,.4f},.cutoff=1500,.res=.1f,.fltEnv=1.4f,.hp=90,.drive=.08f,.vol=.5f,.cho=.5f,.rev=.3f,.lfo={{.4f,.25f,FM_LFO_PAN}},.chord=19};
 static const FmPatch PLCK = {.alg=0,.ratio={1,2,1,3},.detune=4,.fb=.4f,.mix=.1f,.lv2=2.4f,.lv34=1.5f,.env2={.001f,.25f,0,.1f},.env34={.001f,.12f,0,.1f},.amp={.001f,.5f,0,.25f},
  .flt={.001f,.3f,0,.2f},.cutoff=900,.res=.35f,.fltEnv=3,.hp=80,.vol=.45f,.dly=.35f,.rev=.25f};
 static const FmPatch LEAD = {.alg=1,.ratio={1,2,1,1},.detune=9,.fb=1.1f,.mix=.3f,.lv2=1.8f,.lv34=1.6f,.env2={.02f,.5f,.6f,.2f},.env34={.01f,.5f,.5f,.2f},.amp={.01f,.4f,.8f,.2f},

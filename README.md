@@ -15,6 +15,10 @@ An FM synth tracker for the original Anbernic RG35XX. Write songs with a D-pad a
 |---|---|
 | ![FM](docs/inst_fm.png) | ![Filter](docs/inst_filter.png) |
 
+| Performance: rokuro | Performance: yama |
+|---|---|
+| ![Rokuro](docs/perform_rokuro.png) | ![Yama](docs/perform_yama.png) |
+
 ## Features
 
 - 8 tracks, each with a 4 operator FM voice: 8 algorithms, overdrive, 24 dB resonant filter, 4 envelopes, 2 LFOs
@@ -25,6 +29,8 @@ An FM synth tracker for the original Anbernic RG35XX. Write songs with a D-pad a
 - Live graphs for the algorithm, envelopes, filter and waveform, with a short explanation of every parameter
 - Any number of songs, 12 factory instruments
 - WAV export: stereo mix or one file per track
+- Chords from a single note: 24 types, per instrument or per step
+- Performance screen with four animated views, also on a TV through HDMI
 
 No samples: everything, drums included, is synthesized.
 
@@ -80,12 +86,28 @@ B + U/D      Previous / next phrase or chain
 START        Play / stop    R1 + START  Play the song
 Y            Mute the track
 SELECT       INST: rename the instrument (up to 7 letters)
-L2 / R2      Help
+L2           Performance screen
+R2           Help
 MENU         Save, songs, WAV export, exit
 
 SONGS  (MENU, then Y)
 A load / X new / Y duplicate / SELECT rename / R1 + X twice delete
 Songs are the .kok files in Kokeshi/songs: back them up by copying them.
+
+PERFORMANCE SCREEN  (L2)
+Four ways to watch the music. All of it is drawn from the notes that really sound.
+ROKURO  one turn is one phrase, one ring per track
+EMAKI   a picture scroll, pitch upwards
+YAMA    every beat is a mountain range, its peaks are the notes
+YORU    the rings at night, filling the screen
+Left / right view, up / down track, START play / stop, Y mute, X texts on / off,
+L2 or B back. The view can also be chosen on PROJECT.
+A TV or monitor on the HDMI port shows the same picture, enlarged.
+
+CHORDS
+CHORD on the AMP page of INST turns one note into a chord, FX CHD does it for a
+single step. Up to 8 extra notes can sound at once, shared by all tracks;
+fewer when the CPU gets close to its limit. WAV export always uses all.
 
 WAV EXPORT  (MENU, then SELECT)
 A stereo mix, as you hear it (muted tracks stay silent)
